@@ -120,6 +120,11 @@ async function initDb() {
       UNIQUE (student_no, grade, section, exam_type)
     );
   `);
+
+  await pool.query(`
+    ALTER TABLE results
+    ADD COLUMN IF NOT EXISTS total_questions INTEGER NOT NULL DEFAULT 0;
+  `);
 }
 
 // ==========================================
@@ -276,6 +281,9 @@ app.post('/api/exam/submit', async (req, res) => {
       );
       const qMap = new Map(qRes.rows.map(r => [Number(r.id), r]));
 
+      console.log('SUBMIT DEBUG:', { examType, studentGrade, status, answers });
+      console.log('FOUND QUESTIONS:', qRes.rows);
+
       for (const [qIdStr, chosen] of Object.entries(answers)) {
         const qId = Number(qIdStr);
         const q = qMap.get(qId);
@@ -296,6 +304,8 @@ app.post('/api/exam/submit', async (req, res) => {
 
     const totalQuestions = Number(req.body.total_questions) || questionIds.length || 0;
     const score = status === 'Locked' ? 0 : correctCount * pointsPerQ;
+
+    console.log('CORRECT COUNT:', correctCount, 'SCORE:', score);
 
     await pool.query(
       `INSERT INTO results (student_no, student_name, grade, section, exam_type, score, total_questions, status)
