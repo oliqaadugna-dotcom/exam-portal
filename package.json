@@ -1,0 +1,15 @@
+{
+  "name": "exam-portal",
+  "version": "1.0.0",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^4.22.3",
+    "pg": "^8.23.1",
+    "sql.js": "^1.12.0",
+    "xlsx": "^0.18.5"
+  }
+}

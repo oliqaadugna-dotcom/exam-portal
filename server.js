@@ -1,0 +1,613 @@
+﻿require('dotenv').config();
+const express = require('express');
+const { Pool } = require('pg');
+const XLSX = require('xlsx');
+
+const app = express();
+const PORT = Number(process.env.PORT || 3000);
+
+const ADMIN_USER = process.env.ADMIN_USER || 'admin';
+const ADMIN_PASS = process.env.ADMIN_PASS || 'ChangeMe123!';
+
+const VALID_EXAM_TYPES = new Set(['test', 'mid', 'final']);
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.DATABASE_URL && process.env.DATABASE_URL.includes('localhost')
+    ? false
+    : { rejectUnauthorized: false }
+});
+
+app.use(express.json({ limit: '15mb' }));
+
+function requireAdmin(req, res, next) {
+  const auth = req.headers.authorization || '';
+  if (!auth.startsWith('Basic ')) {
+    res.setHeader('WWW-Authenticate', 'Basic realm="Exam Admin"');
+    return res.status(401).send('Authentication required');
+  }
+  const decoded = Buffer.from(auth.slice(6), 'base64').toString('utf8');
+  const idx = decoded.indexOf(':');
+  const user = idx >= 0 ? decoded.slice(0, idx) : '';
+  const pass = idx >= 0 ? decoded.slice(idx + 1) : '';
+  if (user === ADMIN_USER && pass === ADMIN_PASS) return next();
+  return res.status(403).send('Forbidden');
+}
+
+app.use('/admin.html', requireAdmin);
+app.use('/api/admin', requireAdmin);
+app.use(express.static('public'));
+
+function normalizeGrade(val) {
+  const s = String(val ?? '').trim();
+  const m = s.match(/(\d+)/);
+  return m ? m[1] : s.toLowerCase();
+}
+
+function normalizeSection(val) {
+  return String(val ?? '').trim().toUpperCase();
+}
+
+async function initDb() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS students (
+      id SERIAL PRIMARY KEY,
+      student_no TEXT NOT NULL,
+      student_name TEXT NOT NULL,
+      sex TEXT DEFAULT '',
+      grade TEXT NOT NULL,
+      section TEXT NOT NULL,
+      UNIQUE (student_no, grade, section)
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS exam_settings (
+      exam_type TEXT PRIMARY KEY,
+      is_exam_active INTEGER NOT NULL DEFAULT 0,
+      question_count INTEGER NOT NULL DEFAULT 10,
+      points_per_question REAL NOT NULL DEFAULT 1,
+      duration_minutes INTEGER NOT NULL DEFAULT 12
+    );
+  `);
+
+  for (const t of ['test', 'mid', 'final']) {
+    await pool.query(
+      `INSERT INTO exam_settings (exam_type, is_exam_active, question_count, points_per_question, duration_minutes)
+       VALUES ($1, 0, 10, 1, 12)
+       ON CONFLICT (exam_type) DO NOTHING`,
+      [t]
+    );
+  }
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS questions (
+      id SERIAL PRIMARY KEY,
+      exam_type TEXT NOT NULL,
+      grade TEXT NOT NULL DEFAULT 'all',
+      question_text TEXT NOT NULL,
+      option_a TEXT NOT NULL,
+      option_b TEXT NOT NULL,
+      option_c TEXT NOT NULL,
+      option_d TEXT NOT NULL,
+      correct_answer TEXT NOT NULL
+    );
+  `);
+
+  await pool.query(`
+    ALTER TABLE questions
+    ADD COLUMN IF NOT EXISTS grade TEXT NOT NULL DEFAULT 'all';
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_questions_grade_type
+    ON questions (grade, exam_type);
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS results (
+      id SERIAL PRIMARY KEY,
+      student_no TEXT NOT NULL,
+      student_name TEXT NOT NULL,
+      grade TEXT NOT NULL,
+      section TEXT NOT NULL,
+      exam_type TEXT NOT NULL,
+      score REAL NOT NULL DEFAULT 0,
+      total_questions INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'Submitted',
+      submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (student_no, grade, section, exam_type)
+    );
+  `);
+}
+
+// ==========================================
+// Student Endpoints
+// ==========================================
+
+app.get('/api/classes', async (req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT DISTINCT grade, section FROM students ORDER BY grade, section`
+    );
+    return res.json({ classes: r.rows });
+  } catch (err) {
+    console.error('public classes error:', err);
+    return res.status(500).json({ error: 'Failed to load classes.' });
+  }
+});
+
+app.post('/api/exam/start', async (req, res) => {
+  try {
+    const studentNo = String(req.body.student_no ?? req.body.no ?? '').trim();
+    const grade = normalizeGrade(req.body.grade);
+    const section = normalizeSection(req.body.section);
+    const examType = String(req.body.exam_type || 'test').toLowerCase();
+
+    if (!studentNo || !grade || !section) {
+      return res.status(400).json({ error: 'Student NO, Grade, and Section are required.' });
+    }
+    if (!VALID_EXAM_TYPES.has(examType)) {
+      return res.status(400).json({ error: 'Invalid exam type.' });
+    }
+
+    const stRes = await pool.query(
+      `SELECT student_no, student_name, sex, grade, section
+       FROM students
+       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3`,
+      [studentNo, grade, section]
+    );
+    if (!stRes.rows.length) {
+      return res.status(404).json({ error: 'Student not found in marklist for this Grade and Section.' });
+    }
+    const student = stRes.rows[0];
+
+    const settingsRes = await pool.query(
+      `SELECT * FROM exam_settings WHERE exam_type = $1`,
+      [examType]
+    );
+    const settings = settingsRes.rows[0];
+    if (!settings || Number(settings.is_exam_active) !== 1) {
+      return res.status(403).json({ error: `${examType.toUpperCase()} exam is currently inactive.` });
+    }
+
+    const existingRes = await pool.query(
+      `SELECT id, status, score FROM results
+       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4`,
+      [student.student_no, normalizeGrade(student.grade), normalizeSection(student.section), examType]
+    );
+    if (existingRes.rows.length) {
+      return res.status(409).json({
+        error: `You have already completed ${examType.toUpperCase()} (${existingRes.rows[0].status}).`
+      });
+    }
+
+    const studentGrade = normalizeGrade(student.grade);
+    const limitCount = Math.max(1, Number(settings.question_count) || 10);
+
+    const qRes = await pool.query(
+      `SELECT id, question_text, option_a, option_b, option_c, option_d
+       FROM questions
+       WHERE exam_type = $1 AND grade = $2
+       ORDER BY RANDOM()
+       LIMIT $3`,
+      [examType, studentGrade, limitCount]
+    );
+
+    if (!qRes.rows.length) {
+      return res.status(404).json({
+        error: `No ${examType.toUpperCase()} questions uploaded for Grade ${studentGrade}.`
+      });
+    }
+
+    return res.json({
+      student: {
+        student_no: student.student_no,
+        student_name: student.student_name,
+        grade: studentGrade,
+        section: normalizeSection(student.section)
+      },
+      exam_type: examType,
+      duration_minutes: Number(settings.duration_minutes) || 12,
+      points_per_question: Number(settings.points_per_question) || 1,
+      questions: qRes.rows
+    });
+  } catch (err) {
+    console.error('exam/start error:', err);
+    return res.status(500).json({ error: 'Failed to start exam.' });
+  }
+});
+
+app.post('/api/exam/submit', async (req, res) => {
+  try {
+    const studentNo = String(req.body.student_no ?? req.body.no ?? '').trim();
+    const grade = normalizeGrade(req.body.grade);
+    const section = normalizeSection(req.body.section);
+    const examType = String(req.body.exam_type || 'test').toLowerCase();
+    const status = ['Submitted', 'Auto-Submitted', 'Locked'].includes(req.body.status)
+      ? req.body.status
+      : 'Submitted';
+    const answers = req.body.answers && typeof req.body.answers === 'object' ? req.body.answers : {};
+
+    if (!studentNo || !grade || !section || !VALID_EXAM_TYPES.has(examType)) {
+      return res.status(400).json({ error: 'Invalid submission payload.' });
+    }
+
+    const stRes = await pool.query(
+      `SELECT student_no, student_name, grade, section
+       FROM students
+       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3`,
+      [studentNo, grade, section]
+    );
+    if (!stRes.rows.length) {
+      return res.status(404).json({ error: 'Student record not found.' });
+    }
+    const student = stRes.rows[0];
+    const studentGrade = normalizeGrade(student.grade);
+    const studentSection = normalizeSection(student.section);
+
+    const existingRes = await pool.query(
+      `SELECT score, total_questions, status FROM results
+       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4`,
+      [student.student_no, studentGrade, studentSection, examType]
+    );
+    if (existingRes.rows.length) {
+      return res.status(409).json({ error: 'Duplicate submission is not allowed.' });
+    }
+
+    const settingsRes = await pool.query(
+      `SELECT points_per_question FROM exam_settings WHERE exam_type = $1`,
+      [examType]
+    );
+    const pointsPerQ = Number(settingsRes.rows[0]?.points_per_question) || 1;
+
+    const questionIds = Object.keys(answers)
+      .map(k => Number(k))
+      .filter(id => Number.isInteger(id) && id > 0);
+
+    let correctCount = 0;
+    if (questionIds.length) {
+      const qRes = await pool.query(
+        `SELECT id, correct_answer
+         FROM questions
+         WHERE id = ANY($1::int[]) AND exam_type = $2 AND grade = $3`,
+        [questionIds, examType, studentGrade]
+      );
+      const keyMap = new Map(
+        qRes.rows.map(r => [Number(r.id), String(r.correct_answer || '').trim().toUpperCase()])
+      );
+
+      for (const [qIdStr, chosen] of Object.entries(answers)) {
+        const qId = Number(qIdStr);
+        const expected = keyMap.get(qId);
+        if (expected && String(chosen || '').trim().toUpperCase() === expected) {
+          correctCount += 1;
+        }
+      }
+    }
+
+    const totalQuestions = Number(req.body.total_questions) || questionIds.length || 0;
+    const score = status === 'Locked' ? 0 : correctCount * pointsPerQ;
+
+    await pool.query(
+      `INSERT INTO results (student_no, student_name, grade, section, exam_type, score, total_questions, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [student.student_no, student.student_name, studentGrade, studentSection, examType, score, totalQuestions, status]
+    );
+
+    return res.json({
+      ok: true,
+      score,
+      correct_count: correctCount,
+      total_questions: totalQuestions,
+      status
+    });
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'Duplicate submission is not allowed.' });
+    }
+    console.error('exam/submit error:', err);
+    return res.status(500).json({ error: 'Failed to submit exam.' });
+  }
+});
+
+// ==========================================
+// Admin Endpoints (Protected by Basic Auth)
+// ==========================================
+
+app.get('/api/admin/settings', async (req, res) => {
+  try {
+    const r = await pool.query(`SELECT * FROM exam_settings`);
+    const out = {};
+    for (const row of r.rows) {
+      out[row.exam_type] = row;
+    }
+    return res.json(out);
+  } catch (err) {
+    console.error('settings get error:', err);
+    return res.status(500).json({ error: 'Failed to load settings.' });
+  }
+});
+
+app.post('/api/admin/settings', async (req, res) => {
+  try {
+    const exam_type = String(req.body.exam_type || 'test').toLowerCase();
+    if (!VALID_EXAM_TYPES.has(exam_type)) {
+      return res.status(400).json({ error: 'Invalid exam type.' });
+    }
+    const is_exam_active = Number(req.body.is_exam_active) === 1 ? 1 : 0;
+    const question_count = Math.max(1, Number(req.body.question_count) || 10);
+    const points_per_question = Math.max(0.5, Number(req.body.points_per_question) || 1);
+    const duration_minutes = Math.max(1, Number(req.body.duration_minutes) || 12);
+
+    await pool.query(
+      `INSERT INTO exam_settings (exam_type, is_exam_active, question_count, points_per_question, duration_minutes)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (exam_type) DO UPDATE SET
+         is_exam_active = EXCLUDED.is_exam_active,
+         question_count = EXCLUDED.question_count,
+         points_per_question = EXCLUDED.points_per_question,
+         duration_minutes = EXCLUDED.duration_minutes`,
+      [exam_type, is_exam_active, question_count, points_per_question, duration_minutes]
+    );
+
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('settings post error:', err);
+    return res.status(500).json({ error: 'Failed to save settings.' });
+  }
+});
+
+app.get('/api/admin/classes', async (req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT DISTINCT grade, section FROM students ORDER BY grade, section`
+    );
+    return res.json({ classes: r.rows });
+  } catch (err) {
+    console.error('classes error:', err);
+    return res.status(500).json({ error: 'Failed to load classes.' });
+  }
+});
+
+app.post('/api/admin/students-bulk', async (req, res) => {
+  try {
+    const list = Array.isArray(req.body.students) ? req.body.students : [];
+    let inserted = 0;
+
+    for (const s of list) {
+      const student_no = String(s.student_no ?? '').trim();
+      const student_name = String(s.student_name ?? '').trim();
+      const sex = String(s.sex ?? '').trim();
+      const grade = normalizeGrade(s.grade);
+      const section = normalizeSection(s.section);
+      if (!student_no || !student_name || !grade || !section) continue;
+
+      await pool.query(
+        `INSERT INTO students (student_no, student_name, sex, grade, section)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (student_no, grade, section) DO UPDATE SET
+           student_name = EXCLUDED.student_name,
+           sex = EXCLUDED.sex`,
+        [student_no, student_name, sex, grade, section]
+      );
+      inserted += 1;
+    }
+
+    return res.json({ inserted });
+  } catch (err) {
+    console.error('students-bulk error:', err);
+    return res.status(500).json({ error: 'Failed to import students.' });
+  }
+});
+
+app.get('/api/admin/students-count', async (req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT grade, section, COUNT(*)::int AS cnt
+       FROM students
+       GROUP BY grade, section
+       ORDER BY grade, section`
+    );
+    return res.json({ rows: r.rows });
+  } catch (err) {
+    console.error('students-count error:', err);
+    return res.status(500).json({ error: 'Failed to load student summary.' });
+  }
+});
+
+app.post('/api/admin/students-clear', async (req, res) => {
+  try {
+    await pool.query(`DELETE FROM results`);
+    await pool.query(`DELETE FROM students`);
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('students-clear error:', err);
+    return res.status(500).json({ error: 'Failed to clear students.' });
+  }
+});
+
+app.post('/api/admin/questions-bulk', async (req, res) => {
+  try {
+    const exam_type = String(req.body.exam_type || 'test').toLowerCase();
+    const grade = normalizeGrade(req.body.grade);
+    const questions = Array.isArray(req.body.questions) ? req.body.questions : [];
+
+    if (!VALID_EXAM_TYPES.has(exam_type)) {
+      return res.status(400).json({ error: 'Invalid exam type.' });
+    }
+    if (!grade) {
+      return res.status(400).json({ error: 'Grade is required for question upload.' });
+    }
+    if (!questions.length) {
+      return res.status(400).json({ error: 'No questions found in Excel file.' });
+    }
+
+    const cleaned = questions
+      .map(q => ({
+        question_text: String(q.question_text ?? '').trim(),
+        option_a: String(q.option_a ?? '').trim(),
+        option_b: String(q.option_b ?? '').trim(),
+        option_c: String(q.option_c ?? '').trim(),
+        option_d: String(q.option_d ?? '').trim(),
+        correct_answer: String(q.correct_answer ?? '').trim().toUpperCase(),
+        grade: normalizeGrade(q.grade ?? grade) || grade
+      }))
+      .filter(q => q.question_text && q.option_a && q.option_b && q.correct_answer);
+
+    if (!cleaned.length) {
+      return res.status(400).json({ error: 'No valid question rows found.' });
+    }
+
+    await pool.query(
+      `DELETE FROM questions WHERE exam_type = $1 AND grade = $2`,
+      [exam_type, grade]
+    );
+
+    const insertSql = `
+      INSERT INTO questions (exam_type, grade, question_text, option_a, option_b, option_c, option_d, correct_answer)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `;
+    for (const q of cleaned) {
+      await pool.query(insertSql, [
+        exam_type,
+        q.grade,
+        q.question_text,
+        q.option_a,
+        q.option_b,
+        q.option_c,
+        q.option_d,
+        q.correct_answer
+      ]);
+    }
+
+    return res.json({ inserted: cleaned.length, exam_type, grade });
+  } catch (err) {
+    console.error('questions-bulk error:', err);
+    return res.status(500).json({ error: 'Failed to import questions.' });
+  }
+});
+
+async function buildAggregatedResults(query) {
+  const grade = normalizeGrade(query.grade);
+  const section = normalizeSection(query.section);
+  const examType = String(query.exam_type || 'all').toLowerCase();
+  const statusFilter = String(query.status || 'all');
+  const search = String(query.search || '').trim().toLowerCase();
+
+  const stRows = await pool.query(
+    `SELECT student_no, student_name, grade, section
+     FROM students
+     WHERE ($1 = '' OR grade = $1)
+       AND ($2 = '' OR UPPER(section) = $2)
+     ORDER BY CAST(NULLIF(regexp_replace(student_no, '[^0-9]', '', 'g'), '') AS INTEGER), student_no`,
+    [grade, section]
+  );
+
+  const resRows = await pool.query(
+    `SELECT student_no, grade, section, exam_type, score, status
+     FROM results
+     WHERE ($1 = '' OR grade = $1)
+       AND ($2 = '' OR UPPER(section) = $2)`,
+    [grade, section]
+  );
+
+  const mapByStudent = new Map();
+  for (const r of resRows.rows) {
+    const key = `${r.student_no}|${normalizeGrade(r.grade)}|${normalizeSection(r.section)}`;
+    if (!mapByStudent.has(key)) mapByStudent.set(key, {});
+    mapByStudent.get(key)[r.exam_type] = r;
+  }
+
+  const out = [];
+  for (const s of stRows.rows) {
+    const sGrade = normalizeGrade(s.grade);
+    const sSection = normalizeSection(s.section);
+    const key = `${s.student_no}|${sGrade}|${sSection}`;
+    const rec = mapByStudent.get(key) || {};
+
+    if (search) {
+      const hay = `${s.student_no} ${s.student_name}`.toLowerCase();
+      if (!hay.includes(search)) continue;
+    }
+
+    const testScore = rec.test ? Number(rec.test.score) : null;
+    const midScore = rec.mid ? Number(rec.mid.score) : null;
+    const finalScore = rec.final ? Number(rec.final.score) : null;
+
+    const totalScore =
+      (testScore ?? 0) + (midScore ?? 0) + (finalScore ?? 0);
+
+    const statuses = [rec.test?.status, rec.mid?.status, rec.final?.status].filter(Boolean);
+    const hasLocked = statuses.includes('Locked');
+    const statusSummary = statuses.length ? [...new Set(statuses)].join(', ') : '-';
+
+    if (examType !== 'all' && !rec[examType]) continue;
+    if (statusFilter !== 'all' && !statuses.includes(statusFilter)) continue;
+
+    out.push({
+      student_no: s.student_no,
+      student_name: s.student_name,
+      grade: sGrade,
+      section: sSection,
+      test_score: testScore,
+      mid_score: midScore,
+      final_score: finalScore,
+      total_score: totalScore,
+      has_locked: hasLocked,
+      status_summary: statusSummary
+    });
+  }
+
+  return out;
+}
+
+app.get('/api/admin/results', async (req, res) => {
+  try {
+    const rows = await buildAggregatedResults(req.query);
+    return res.json({ rows });
+  } catch (err) {
+    console.error('results error:', err);
+    return res.status(500).json({ error: 'Failed to load results.' });
+  }
+});
+
+app.get('/api/admin/export-excel', async (req, res) => {
+  try {
+    const rows = await buildAggregatedResults(req.query);
+    const sheetData = rows.map(r => ({
+      NO: r.student_no,
+      'Student Name': r.student_name,
+      Grade: r.grade,
+      Section: r.section,
+      Test: r.test_score ?? '',
+      Mid: r.mid_score ?? '',
+      Final: r.final_score ?? '',
+      Total: r.total_score,
+      Status: r.status_summary
+    }));
+
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(sheetData);
+    XLSX.utils.book_append_sheet(wb, ws, 'Results');
+    const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="exam-results.xlsx"');
+    return res.send(buf);
+  } catch (err) {
+    console.error('export-excel error:', err);
+    return res.status(500).json({ error: 'Failed to export Excel.' });
+  }
+});
+
+initDb()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`Exam portal running on port ${PORT}`);
+    });
+  })
+  .catch(err => {
+    console.error('Failed to initialize database:', err);
+    process.exit(1);
+  });

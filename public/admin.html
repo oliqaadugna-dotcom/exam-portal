@@ -1,0 +1,479 @@
+﻿<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Admin / Teacher Panel</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #f8fafc; --card: #ffffff; --text: #0f172a; --muted: #64748b;
+      --border: #e2e8f0; --primary: #2563eb; --primary-hover: #1d4ed8;
+      --soft: #eff6ff; --success: #15803d; --danger: #b91c1c;
+    }
+    * { box-sizing: border-box; }
+    body { font-family: "Segoe UI", Arial, sans-serif; background: var(--bg); color: var(--text); max-width: 1120px; margin: 28px auto; padding: 0 18px 48px; }
+    h2 { margin: 0 0 18px; font-size: 24px; font-weight: 700; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04); }
+    .card-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+    .card-header h3 { margin: 0; font-size: 18px; }
+    .badge { font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 999px; background: var(--soft); color: var(--primary); }
+    .exam-tabs { display: inline-flex; background: #f1f5f9; padding: 4px; border-radius: 10px; gap: 4px; }
+    .exam-tab { border: none; background: transparent; color: var(--muted); font-weight: 600; font-size: 13px; padding: 8px 16px; border-radius: 8px; cursor: pointer; }
+    .exam-tab.active { background: #fff; color: var(--primary); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
+    .status-row { display: flex; align-items: center; justify-content: space-between; background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; }
+    .switch-label { display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 16px; }
+    .field label { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+    .field input, .field select, .filters input, .filters select { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 9px; font-size: 14px; background: #fff; }
+    button { padding: 10px 16px; font-size: 14px; font-weight: 600; cursor: pointer; border-radius: 9px; border: 1px solid #cbd5e1; background: #fff; color: var(--text); }
+    button:hover { background: #f8fafc; }
+    .primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .primary:hover { background: var(--primary-hover); }
+    .divider { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
+    .upload-box { border: 1.5px dashed #cbd5e1; border-radius: 12px; padding: 16px; background: #fafcff; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+    .chip { font-family: Consolas, monospace; font-size: 12px; background: #f1f5f9; color: #334155; padding: 3px 8px; border-radius: 6px; border: 1px solid #e2e8f0; }
+    .msg { font-size: 13px; font-weight: 600; color: var(--success); margin: 10px 0 0; min-height: 18px; }
+    .err { color: var(--danger); }
+    .filters { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; align-items: center; }
+    .filters > * { flex: 1 1 130px; }
+    .filters button, .filters a { flex: 0 0 auto; text-decoration: none; }
+    table { border-collapse: collapse; width: 100%; margin-top: 10px; font-size: 14px; }
+    th, td { border: 1px solid var(--border); padding: 9px 10px; text-align: left; }
+    th { background: #f8fafc; font-weight: 700; }
+    .locked { color: var(--danger); font-weight: 700; }
+    .ok { color: var(--success); font-weight: 700; }
+  </style>
+</head>
+<body>
+  <h2>Admin / Teacher Control Panel</h2>
+
+  <div class="card">
+    <div class="card-header"><h3>1. Upload Student List (Marklist.xlsx)</h3></div>
+    <div class="upload-box">
+      <input type="file" id="studentFile" accept=".xlsx,.xls" />
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="primary" onclick="uploadStudents()">Upload Students</button>
+        <button type="button" onclick="clearStudents()" style="color:#b91c1c; border-color:#fca5a5;">Clear All</button>
+      </div>
+    </div>
+    <p id="stMsg" class="msg"></p>
+    <div id="stSummary"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h3>2. Exam Settings &amp; Questions</h3>
+      <div class="exam-tabs" role="tablist">
+        <button type="button" class="exam-tab active" data-type="test" onclick="selectExamType('test')">Test</button>
+        <button type="button" class="exam-tab" data-type="mid" onclick="selectExamType('mid')">Mid Exam</button>
+        <button type="button" class="exam-tab" data-type="final" onclick="selectExamType('final')">Final Exam</button>
+      </div>
+    </div>
+    <input type="hidden" id="examType" value="test" />
+    <div class="status-row">
+      <label class="switch-label">
+        <input type="checkbox" id="active" />
+        <span>Enable this exam for students (Active)</span>
+      </label>
+      <span class="badge" id="activeExamBadge">TEST</span>
+    </div>
+    <div class="grid-3">
+      <div class="field"><label for="qCount">Number of Questions</label><input type="number" id="qCount" value="10" min="1" /></div>
+      <div class="field"><label for="points">Points per Question</label><input type="number" id="points" value="1" step="0.5" min="0.5" /></div>
+      <div class="field"><label for="duration">Duration (Minutes)</label><input type="number" id="duration" value="12" min="1" /></div>
+    </div>
+    <button type="button" class="primary" onclick="saveSettings()">Save Exam Settings</button>
+    <p id="sMsg" class="msg"></p>
+    <hr class="divider" />
+    <h4>Upload Questions Excel (.xlsx)</h4>
+    <div class="field" style="max-width:240px; margin-bottom:12px;">
+      <label for="qGrade">Target Grade for Questions</label>
+      <select id="qGrade">
+        <option value="">-- Select Grade --</option>
+        <option value="9">Grade 9</option>
+        <option value="10">Grade 10</option>
+        <option value="11">Grade 11</option>
+        <option value="12">Grade 12</option>
+      </select>
+    </div>
+    <div class="chips">
+      <span class="chip">question_text</span><span class="chip">option_a</span><span class="chip">option_b</span>
+      <span class="chip">option_c</span><span class="chip">option_d</span><span class="chip">correct_answer</span>
+    </div>
+    <div class="upload-box">
+      <input type="file" id="excelFile" accept=".xlsx,.xls" />
+      <button type="button" onclick="uploadQuestions()">Upload Questions</button>
+    </div>
+    <p id="uMsg" class="msg"></p>
+  </div>
+
+  <div class="card">
+    <h3>3. Student Results (Test, Mid, Final Columns)</h3>
+    <div class="filters">
+      <select id="fGrade" onchange="onGradeChange()"></select>
+      <select id="fSection" onchange="loadResults()"></select>
+      <select id="fExamType" onchange="loadResults()">
+        <option value="all">All Exams</option>
+        <option value="test">Test</option>
+        <option value="mid">Mid</option>
+        <option value="final">Final</option>
+      </select>
+      <select id="fStatus" onchange="loadResults()">
+        <option value="all">All Status</option>
+        <option value="Submitted">Submitted</option>
+        <option value="Auto-Submitted">Auto-Submitted</option>
+        <option value="Locked">Locked (Cheating)</option>
+      </select>
+      <input id="fSearch" placeholder="Search name or NO..." oninput="loadResults()" />
+      <button type="button" class="primary" onclick="loadResults()">View / Refresh</button>
+      <button type="button" onclick="exportFilteredExcel()">Download Results (.xlsx)</button>
+    </div>
+    <div class="status-row" style="margin-top: 12px; margin-bottom: 10px;">
+      <div style="display:flex; gap:14px; flex-wrap:wrap; font-weight:700;">
+        <span id="metaGrade">Grade: -</span>
+        <span id="metaSection">Section: -</span>
+      </div>
+      <span class="badge" id="resCount">Students: 0</span>
+    </div>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>NO</th>
+            <th>Student Name</th>
+            <th>Test</th>
+            <th>Mid</th>
+            <th>Final</th>
+            <th>Total</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="resultsBody">
+          <tr><td colspan="7">No results found.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    let allSettings = {};
+    let allClasses = [];
+
+    function setMsg(id, text, isError = false) {
+      const el = document.getElementById(id);
+      el.innerText = text;
+      el.classList.toggle('err', isError);
+    }
+
+    function syncQuestionGradeOptions(grades) {
+      const qGradeSel = document.getElementById('qGrade');
+      const currentVal = qGradeSel.value;
+      const defaults = ['9', '10', '11', '12'];
+      const merged = [...new Set([...grades.map(String), ...defaults])].sort((a, b) => Number(a) - Number(b));
+
+      qGradeSel.innerHTML =
+        '<option value="">-- Select Grade --</option>' +
+        merged.map(g => `<option value="${g}">Grade ${g}</option>`).join('');
+
+      if (currentVal && merged.includes(String(currentVal))) {
+        qGradeSel.value = currentVal;
+      } else if (grades.length) {
+        qGradeSel.value = String(grades[0]);
+      }
+    }
+
+    function populateClassDropdowns(preferredGrade = '', preferredSection = '') {
+      const gSel = document.getElementById('fGrade');
+      const sSel = document.getElementById('fSection');
+      const grades = [...new Set(allClasses.map(c => String(c.grade)))];
+
+      syncQuestionGradeOptions(grades);
+
+      if (!grades.length) {
+        gSel.innerHTML = '<option value="">No grades available</option>';
+        sSel.innerHTML = '<option value="">No sections available</option>';
+        return;
+      }
+
+      gSel.innerHTML = grades.map(g => `<option value="${g}">Grade ${g}</option>`).join('');
+      const chosenGrade = (preferredGrade && grades.includes(String(preferredGrade))) ? String(preferredGrade) : grades[0];
+      gSel.value = chosenGrade;
+      updateSectionDropdown(preferredSection);
+    }
+
+    function updateSectionDropdown(preferredSection = '') {
+      const gSel = document.getElementById('fGrade');
+      const sSel = document.getElementById('fSection');
+      const chosenGrade = gSel.value;
+      const sections = [...new Set(
+        allClasses.filter(c => String(c.grade) === String(chosenGrade)).map(c => String(c.section))
+      )];
+
+      if (!sections.length) {
+        sSel.innerHTML = '<option value="">No sections available</option>';
+        return;
+      }
+
+      sSel.innerHTML = sections.map(s => `<option value="${s}">Section ${s}</option>`).join('');
+      sSel.value = (preferredSection && sections.includes(String(preferredSection))) ? String(preferredSection) : sections[0];
+    }
+
+    function onGradeChange() {
+      updateSectionDropdown('');
+      loadResults();
+    }
+
+    async function loadClasses() {
+      let classes = [];
+      try {
+        const r = await fetch('/api/admin/classes', { credentials: 'same-origin' });
+        if (r.ok) {
+          const d = await r.json();
+          classes = d.classes || [];
+        }
+      } catch (_) {}
+      allClasses = classes;
+      populateClassDropdowns(document.getElementById('fGrade').value, document.getElementById('fSection').value);
+    }
+
+    async function loadSettings() {
+      try {
+        const r = await fetch('/api/admin/settings', { credentials: 'same-origin' });
+        if (r.ok) allSettings = await r.json();
+      } catch (_) {}
+      loadExamType();
+      await loadStudentSummary();
+      await loadClasses();
+      await loadResults();
+    }
+
+    function selectExamType(type) {
+      document.getElementById('examType').value = type;
+      document.querySelectorAll('.exam-tab').forEach(btn => btn.classList.toggle('active', btn.dataset.type === type));
+      setMsg('sMsg', '');
+      setMsg('uMsg', '');
+      loadExamType();
+    }
+
+    function loadExamType() {
+      const t = document.getElementById('examType').value;
+      const d = allSettings[t] || { is_exam_active: 0, question_count: 10, points_per_question: 1, duration_minutes: 12 };
+      document.getElementById('active').checked = Number(d.is_exam_active) === 1;
+      document.getElementById('qCount').value = d.question_count;
+      document.getElementById('points').value = d.points_per_question;
+      document.getElementById('duration').value = d.duration_minutes;
+      document.getElementById('activeExamBadge').innerText = t.toUpperCase();
+    }
+
+    async function saveSettings() {
+      const exam_type = document.getElementById('examType').value;
+      const body = {
+        exam_type,
+        is_exam_active: document.getElementById('active').checked ? 1 : 0,
+        question_count: Number(document.getElementById('qCount').value) || 1,
+        points_per_question: Number(document.getElementById('points').value) || 1,
+        duration_minutes: Number(document.getElementById('duration').value) || 1
+      };
+      try {
+        const res = await fetch('/api/admin/settings', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        if (!res.ok) throw new Error('Server error');
+        allSettings[exam_type] = { ...body };
+        setMsg('sMsg', `${exam_type.toUpperCase()} settings saved.`);
+      } catch (e) {
+        setMsg('sMsg', `Failed to save settings: ${e.message}`, true);
+      }
+    }
+
+    function parseSheetName(sheetName) {
+      const m = sheetName.match(/(\d+)\s*[@-]\s*([A-Za-z0-9]+)/);
+      if (m) return { grade: m[1], section: m[2] };
+      return { grade: sheetName, section: '1' };
+    }
+
+    function uploadStudents() {
+      const file = document.getElementById('studentFile').files[0];
+      if (!file) return setMsg('stMsg', 'Please choose a student list file (.xlsx).', true);
+
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        try {
+          const dataBuf = new Uint8Array(e.target.result);
+          const wb = XLSX.read(dataBuf, { type: 'array' });
+          const students = [];
+
+          for (const sheetName of wb.SheetNames) {
+            const ws = wb.Sheets[sheetName];
+            const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1 });
+            const parsedMeta = parseSheetName(sheetName);
+            for (const row of rawRows) {
+              if (!row || row.length < 2) continue;
+              const noVal = String(row[0] ?? '').trim();
+              const nameVal = String(row[1] ?? '').trim();
+              if (!/^\d+$/.test(noVal) || !nameVal) continue;
+              students.push({
+                student_no: noVal,
+                student_name: nameVal,
+                sex: String(row[2] ?? '').trim(),
+                grade: parsedMeta.grade,
+                section: parsedMeta.section
+              });
+            }
+          }
+
+          const res = await fetch('/api/admin/students-bulk', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ students })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Upload failed');
+
+          setMsg('stMsg', `${data.inserted} students imported.`);
+          await loadStudentSummary();
+          await loadClasses();
+          await loadResults();
+        } catch (err) {
+          setMsg('stMsg', `Upload failed: ${err.message}`, true);
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    async function clearStudents() {
+      const ok = confirm('Delete all students and all exam results?');
+      if (!ok) return;
+      try {
+        const res = await fetch('/api/admin/students-clear', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({})
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error('Clear failed');
+
+        setMsg('stMsg', 'All students and exam results have been cleared.');
+        document.getElementById('stSummary').innerHTML = '';
+        allClasses = [];
+        populateClassDropdowns('', '');
+        document.getElementById('metaGrade').innerText = 'Grade: -';
+        document.getElementById('metaSection').innerText = 'Section: -';
+        document.getElementById('resCount').innerText = 'Students: 0';
+        document.getElementById('resultsBody').innerHTML = '<tr><td colspan="7">No results found.</td></tr>';
+      } catch (e) {
+        setMsg('stMsg', `Failed to clear: ${e.message}`, true);
+      }
+    }
+
+    async function loadStudentSummary() {
+      try {
+        const r = await fetch('/api/admin/students-count', { credentials: 'same-origin' });
+        const d = await r.json();
+        if (!d.rows || !d.rows.length) {
+          document.getElementById('stSummary').innerHTML = '';
+          return;
+        }
+        document.getElementById('stSummary').innerHTML =
+          '<table><tr><th>Grade</th><th>Section</th><th>Count</th></tr>' +
+          d.rows.map(x => `<tr><td>${x.grade}</td><td>${x.section}</td><td>${x.cnt}</td></tr>`).join('') +
+          '</table>';
+      } catch (_) {}
+    }
+
+    function uploadQuestions() {
+      const file = document.getElementById('excelFile').files[0];
+      const exam_type = document.getElementById('examType').value;
+      const grade = document.getElementById('qGrade').value.trim();
+
+      if (!grade) return setMsg('uMsg', 'Please select a Grade before uploading questions.', true);
+      if (!file) return setMsg('uMsg', 'Please choose a questions file (.xlsx).', true);
+
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        try {
+          const dataBuf = new Uint8Array(e.target.result);
+          const wb = XLSX.read(dataBuf, { type: 'array' });
+          const ws = wb.Sheets[wb.SheetNames[0]];
+          const rows = XLSX.utils.sheet_to_json(ws);
+
+          const res = await fetch('/api/admin/questions-bulk', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ exam_type, grade, questions: rows })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Upload failed');
+
+          setMsg('uMsg', `${data.inserted} questions imported for Grade ${data.grade} (${String(data.exam_type || exam_type).toUpperCase()}).`);
+        } catch (err) {
+          setMsg('uMsg', `Upload failed: ${err.message}`, true);
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function getFilterParams() {
+      return new URLSearchParams({
+        grade: document.getElementById('fGrade').value.trim(),
+        section: document.getElementById('fSection').value.trim(),
+        exam_type: document.getElementById('fExamType').value,
+        status: document.getElementById('fStatus').value,
+        search: document.getElementById('fSearch').value.trim()
+      });
+    }
+
+    function exportFilteredExcel() {
+      window.location.href = '/api/admin/export-excel?' + getFilterParams().toString();
+    }
+
+    function fmtScore(score) {
+      if (score === null || score === undefined) return '-';
+      return `${score}`;
+    }
+
+    async function loadResults() {
+      const gVal = document.getElementById('fGrade').value.trim();
+      const sVal = document.getElementById('fSection').value.trim();
+      document.getElementById('metaGrade').innerText = `Grade: ${gVal || '-'}`;
+      document.getElementById('metaSection').innerText = `Section: ${sVal || '-'}`;
+
+      let rows = [];
+      try {
+        const r = await fetch('/api/admin/results?' + getFilterParams().toString(), { credentials: 'same-origin' });
+        if (r.ok) {
+          const d = await r.json();
+          rows = d.rows || [];
+        }
+      } catch (_) {}
+
+      document.getElementById('resCount').innerText = `Students: ${rows.length}`;
+      const tbody = document.getElementById('resultsBody');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="7">No results found.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map(row => `
+        <tr>
+          <td>${row.student_no}</td>
+          <td>${row.student_name}</td>
+          <td>${fmtScore(row.test_score)}</td>
+          <td>${fmtScore(row.mid_score)}</td>
+          <td>${fmtScore(row.final_score)}</td>
+          <td><strong>${row.total_score}</strong></td>
+          <td class="${row.has_locked ? 'locked' : 'ok'}">${row.status_summary || '-'}</td>
+        </tr>
+      `).join('');
+    }
+
+    loadSettings();
+  </script>
+</body>
+</html>

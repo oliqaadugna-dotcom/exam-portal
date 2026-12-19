@@ -1,0 +1,342 @@
+﻿<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Exam Portal</title>
+  <style>
+    body { font-family: "Segoe UI", Arial, sans-serif; max-width: 760px; margin: 30px auto; padding: 0 16px; background: #f8fafc; color: #0f172a; }
+    .top-bar { display: flex; justify-content: space-between; align-items: center; background: #f1f5f9; padding: 12px 16px; border-radius: 10px; margin-bottom: 20px; }
+    .timer { font-size: 20px; font-weight: bold; color: #b91c1c; }
+    .card { border: 1px solid #e2e8f0; background: #fff; border-radius: 12px; padding: 22px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(15,23,42,0.04); }
+    .field { margin-bottom: 14px; }
+    .field label { display: block; font-size: 13px; font-weight: 600; color: #475569; margin-bottom: 6px; }
+    .field input, .field select { width: 100%; max-width: 360px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 15px; background: #fff; }
+    .option { display: block; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 8px; margin: 8px 0; cursor: pointer; }
+    .nav-btns { display: flex; justify-content: space-between; gap: 10px; margin-top: 16px; }
+    button { padding: 10px 18px; font-size: 15px; font-weight: 600; cursor: pointer; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; }
+    .primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+    .success { background: #15803d; color: #fff; border-color: #15803d; }
+  </style>
+</head>
+<body>
+  <div id="loginBox" class="card">
+    <h2>Exam Registration</h2>
+    <form id="loginForm" autocomplete="off" onsubmit="event.preventDefault(); startExam();">
+      <div class="field">
+        <label for="sno">Student Number / NO</label>
+        <input id="sno" name="sno_field" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. 1" required />
+      </div>
+      <div class="field">
+        <label for="grade">Grade</label>
+        <select id="grade" autocomplete="off" onchange="onStudentGradeChange()">
+          <option value="">-- Select Grade --</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="section">Section</label>
+        <select id="section" autocomplete="off">
+          <option value="">-- Select Section --</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="examType">Exam Type</label>
+        <select id="examType" autocomplete="off">
+          <option value="test">Test</option>
+          <option value="mid">Mid Exam</option>
+          <option value="final">Final Exam</option>
+        </select>
+      </div>
+      <button type="submit" class="primary">Start Exam (Fullscreen)</button>
+      <p id="err" style="color:#b91c1c; font-weight:600;"></p>
+    </form>
+  </div>
+
+  <div id="examBox" style="display:none;">
+    <div class="top-bar">
+      <div>
+        <strong id="examTitle">Exam</strong><br />
+        <span id="progressText">Question 1 / 1</span>
+      </div>
+      <div class="timer" id="timerBox">00:00</div>
+    </div>
+
+    <div id="singleQuestion" class="card"></div>
+
+    <div class="nav-btns">
+      <button type="button" id="prevBtn" onclick="prevQuestion()">&larr; Previous</button>
+      <div>
+        <button type="button" id="nextBtn" class="primary" onclick="nextQuestion()">Next &rarr;</button>
+        <button type="button" id="submitBtn" class="success" onclick="submitExam('Submitted')" style="display:none;">Submit Exam</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="doneBox" class="card" style="display:none;"></div>
+
+  <script>
+    let student = null;
+    let examType = 'test';
+    let questions = [];
+    let answers = {};
+    let currentIndex = 0;
+    let remainingSeconds = 0;
+    let timerInterval = null;
+    let examActive = false;
+    let submitted = false;
+    let studentClasses = [];
+    let pointsPerQuestion = 1;
+
+    function resetLoginForm() {
+      try {
+        sessionStorage.clear();
+        localStorage.removeItem('exam_student');
+        localStorage.removeItem('exam_answers');
+      } catch (_) {}
+
+      const form = document.getElementById('loginForm');
+      if (form) form.reset();
+      document.getElementById('sno').value = '';
+      document.getElementById('err').innerText = '';
+
+      const grades = [...new Set(studentClasses.map(c => String(c.grade)))];
+      const gSel = document.getElementById('grade');
+      if (grades.length > 0) {
+        gSel.value = grades[0];
+        onStudentGradeChange();
+      }
+      document.getElementById('examType').value = 'test';
+    }
+
+    function returnToLoginNow() {
+      student = null;
+      examType = 'test';
+      questions = [];
+      answers = {};
+      currentIndex = 0;
+      remainingSeconds = 0;
+      pointsPerQuestion = 1;
+      examActive = false;
+      submitted = false;
+      clearInterval(timerInterval);
+
+      document.getElementById('examBox').style.display = 'none';
+      document.getElementById('doneBox').style.display = 'none';
+      document.getElementById('loginBox').style.display = 'block';
+      resetLoginForm();
+    }
+
+    async function loadStudentClasses() {
+      try {
+        const r = await fetch('/api/classes');
+        if (!r.ok) return;
+        const d = await r.json();
+        studentClasses = d.classes || [];
+
+        const gSel = document.getElementById('grade');
+        const grades = [...new Set(studentClasses.map(c => String(c.grade)))];
+        gSel.innerHTML =
+          '<option value="">-- Select Grade --</option>' +
+          grades.map(g => `<option value="${g}">${g}</option>`).join('');
+
+        resetLoginForm();
+      } catch (_) {}
+    }
+
+    function onStudentGradeChange() {
+      const gVal = document.getElementById('grade').value;
+      const sSel = document.getElementById('section');
+      const sections = [...new Set(
+        studentClasses
+          .filter(c => String(c.grade) === String(gVal))
+          .map(c => String(c.section))
+      )];
+
+      sSel.innerHTML =
+        '<option value="">-- Select Section --</option>' +
+        sections.map(s => `<option value="${s}">${s}</option>`).join('');
+
+      if (sections.length > 0) {
+        sSel.value = sections[0];
+      }
+    }
+
+    function formatTime(sec) {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function startTimer(minutes) {
+      remainingSeconds = Math.max(1, Math.round(Number(minutes || 1) * 60));
+      document.getElementById('timerBox').innerText = formatTime(remainingSeconds);
+      clearInterval(timerInterval);
+      timerInterval = setInterval(() => {
+        remainingSeconds--;
+        document.getElementById('timerBox').innerText = formatTime(remainingSeconds);
+        if (remainingSeconds <= 0) {
+          clearInterval(timerInterval);
+          submitExam('Auto-Submitted', 'Exam time expired and the submission was automatic.');
+        }
+      }, 1000);
+    }
+
+    function normalizeQuestion(q) {
+      if (q && q.options && typeof q.options === 'object') return q;
+      return {
+        ...q,
+        options: {
+          A: q.option_a ?? '',
+          B: q.option_b ?? '',
+          C: q.option_c ?? '',
+          D: q.option_d ?? ''
+        }
+      };
+    }
+
+    async function startExam() {
+      document.getElementById('err').innerText = '';
+      examType = document.getElementById('examType').value;
+      const payload = {
+        student_no: document.getElementById('sno').value.trim(),
+        grade: document.getElementById('grade').value.trim(),
+        section: document.getElementById('section').value.trim(),
+        exam_type: examType
+      };
+
+      const res = await fetch('/api/exam/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        document.getElementById('err').innerText = data.error || 'Error starting exam.';
+        return;
+      }
+
+      student = data.student;
+      pointsPerQuestion = Number(data.points_per_question) || 1;
+      questions = (data.questions || []).map(normalizeQuestion);
+      if (questions.length === 0) {
+        document.getElementById('err').innerText = `No questions found for Grade ${payload.grade} (${examType.toUpperCase()}).`;
+        return;
+      }
+
+      currentIndex = 0;
+      answers = {};
+      submitted = false;
+      examActive = true;
+
+      document.getElementById('examTitle').innerText = `${student.student_name} (NO: ${student.student_no}, Grade ${student.grade}) — ${examType.toUpperCase()}`;
+      document.getElementById('loginBox').style.display = 'none';
+      document.getElementById('examBox').style.display = 'block';
+
+      if (document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+
+      renderCurrentQuestion();
+      startTimer(data.duration_minutes);
+    }
+
+    function renderCurrentQuestion() {
+      const q = questions[currentIndex];
+      document.getElementById('progressText').innerText = `Question ${currentIndex + 1} / ${questions.length}`;
+      const selected = answers[q.id] || '';
+      document.getElementById('singleQuestion').innerHTML = `
+        <h3>${currentIndex + 1}. ${q.question_text}</h3>
+        ${['A', 'B', 'C', 'D'].map(k => `
+          <label class="option">
+            <input type="radio" name="q_${q.id}" value="${k}" autocomplete="off" ${selected === k ? 'checked' : ''} onchange="selectAnswer(${q.id}, '${k}')" />
+            <strong>${k}:</strong> ${q.options[k] ?? ''}
+          </label>
+        `).join('')}
+      `;
+      document.getElementById('prevBtn').disabled = currentIndex === 0;
+      const isLast = currentIndex === questions.length - 1;
+      document.getElementById('nextBtn').style.display = isLast ? 'none' : 'inline-block';
+      document.getElementById('submitBtn').style.display = isLast ? 'inline-block' : 'none';
+    }
+
+    function selectAnswer(qId, val) { answers[qId] = val; }
+    function prevQuestion() { if (currentIndex > 0) { currentIndex--; renderCurrentQuestion(); } }
+    function nextQuestion() { if (currentIndex < questions.length - 1) { currentIndex++; renderCurrentQuestion(); } }
+
+    function lockExam(reason) {
+      if (!examActive || submitted) return;
+      submitExam('Locked', reason);
+    }
+
+    document.addEventListener('visibilitychange', () => { if (document.hidden) lockExam('Tab switched or window minimized.'); });
+    window.addEventListener('blur', () => lockExam('Window lost focus.'));
+    document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) lockExam('Exited fullscreen mode.'); });
+
+    async function submitExam(status, reason = '') {
+      if (submitted) return;
+      submitted = true;
+      examActive = false;
+      clearInterval(timerInterval);
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+
+      const currentStudent = student;
+      const currentExamType = examType;
+      const totalQuestions = questions.length;
+      const totalPossible = totalQuestions * pointsPerQuestion;
+
+      const res = await fetch('/api/exam/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          student_no: currentStudent?.student_no,
+          grade: currentStudent?.grade,
+          section: currentStudent?.section,
+          exam_type: currentExamType,
+          total_questions: totalQuestions,
+          answers,
+          status
+        })
+      });
+      const out = await res.json();
+
+      student = null;
+      questions = [];
+      answers = {};
+      currentIndex = 0;
+      remainingSeconds = 0;
+      pointsPerQuestion = 1;
+      resetLoginForm();
+
+      document.getElementById('examBox').style.display = 'none';
+      const doneBox = document.getElementById('doneBox');
+      doneBox.style.display = 'block';
+      const reportedTotal = (out.total_questions ?? totalQuestions) * pointsPerQuestion;
+      const summaryHtml =
+        status === 'Submitted'
+          ? `<h2>Thank You! (${currentExamType.toUpperCase()})</h2><p>Your score: <strong>${out.score ?? 0} / ${reportedTotal || totalPossible}</strong></p>`
+          : status === 'Auto-Submitted'
+            ? `<h2>Time Expired (${currentExamType.toUpperCase()})</h2><p>${reason}</p><p>Your score: <strong>${out.score ?? 0} / ${reportedTotal || totalPossible}</strong></p>`
+            : `<h2 style="color:#b91c1c;">Exam Locked!</h2><p>${reason}</p><p>Status: ${out.status || status}</p>`;
+
+      doneBox.innerHTML = `
+        ${summaryHtml}
+        <p style="color:#64748b; font-size:14px;">Student info has been cleared automatically. Returning to registration in 6 seconds.</p>
+        <button type="button" class="primary" onclick="returnToLoginNow()">Next Student (Return)</button>
+      `;
+
+      setTimeout(() => {
+        if (document.getElementById('doneBox').style.display === 'block') {
+          returnToLoginNow();
+        }
+      }, 6000);
+    }
+
+    window.addEventListener('pageshow', () => {
+      if (!examActive) resetLoginForm();
+    });
+
+    loadStudentClasses();
+  </script>
+</body>
+</html>
