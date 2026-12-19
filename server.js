@@ -28,10 +28,11 @@ function requireAdmin(req, res, next) {
   }
   const decoded = Buffer.from(auth.slice(6), 'base64').toString('utf8');
   const idx = decoded.indexOf(':');
-  const user = idx >= 0 ? decoded.slice(0, idx) : '';
-  const pass = idx >= 0 ? decoded.slice(idx + 1) : '';
-  if (user === ADMIN_USER && pass === ADMIN_PASS) return next();
-  return res.status(403).send('Forbidden');
+  const user = idx >= 0 ? decoded.slice(0, idx).trim() : '';
+  const pass = idx >= 0 ? decoded.slice(idx + 1).trim() : '';
+  if (user === ADMIN_USER.trim() && pass === ADMIN_PASS.trim()) return next();
+  res.setHeader('WWW-Authenticate', 'Basic realm="Exam Admin"');
+  return res.status(401).send('Invalid username or password');
 }
 
 app.use('/admin.html', requireAdmin);
@@ -268,19 +269,26 @@ app.post('/api/exam/submit', async (req, res) => {
     let correctCount = 0;
     if (questionIds.length) {
       const qRes = await pool.query(
-        `SELECT id, correct_answer
+        `SELECT id, correct_answer, option_a, option_b, option_c, option_d
          FROM questions
          WHERE id = ANY($1::int[]) AND exam_type = $2 AND grade = $3`,
         [questionIds, examType, studentGrade]
       );
-      const keyMap = new Map(
-        qRes.rows.map(r => [Number(r.id), String(r.correct_answer || '').trim().toUpperCase()])
-      );
+      const qMap = new Map(qRes.rows.map(r => [Number(r.id), r]));
 
       for (const [qIdStr, chosen] of Object.entries(answers)) {
         const qId = Number(qIdStr);
-        const expected = keyMap.get(qId);
-        if (expected && String(chosen || '').trim().toUpperCase() === expected) {
+        const q = qMap.get(qId);
+        if (!q) continue;
+
+        const chosenNorm = String(chosen || '').trim().toUpperCase();
+        const expectedNorm = String(q.correct_answer || '').trim().toUpperCase();
+        const optText = q[`option_${chosenNorm.toLowerCase()}`];
+
+        if (
+          chosenNorm === expectedNorm ||
+          (optText && String(optText).trim().toUpperCase() === expectedNorm)
+        ) {
           correctCount += 1;
         }
       }
