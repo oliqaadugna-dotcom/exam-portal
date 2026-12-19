@@ -189,7 +189,7 @@ app.post('/api/exam/start', async (req, res) => {
     const qRes = await pool.query(
       `SELECT id, question_text, option_a, option_b, option_c, option_d
        FROM questions
-       WHERE exam_type = $1 AND grade = $2
+       WHERE exam_type = $1 AND (grade = $2 OR LOWER(grade) = 'all')
        ORDER BY RANDOM()
        LIMIT $3`,
       [examType, studentGrade, limitCount]
@@ -271,7 +271,7 @@ app.post('/api/exam/submit', async (req, res) => {
       const qRes = await pool.query(
         `SELECT id, correct_answer, option_a, option_b, option_c, option_d
          FROM questions
-         WHERE id = ANY($1::int[]) AND exam_type = $2 AND grade = $3`,
+         WHERE id = ANY($1::int[]) AND exam_type = $2 AND (grade = $3 OR LOWER(grade) = 'all')`,
         [questionIds, examType, studentGrade]
       );
       const qMap = new Map(qRes.rows.map(r => [Number(r.id), r]));
