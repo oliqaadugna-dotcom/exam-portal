@@ -572,6 +572,62 @@ app.post('/api/admin/questions-bulk', async (req, res) => {
   }
 });
 
+app.get('/api/admin/questions', async (req, res) => {
+  try {
+    const examType = String(req.query.exam_type || 'test').toLowerCase();
+    const grade = String(req.query.grade || '').trim();
+    const search = String(req.query.search || '').trim().toLowerCase();
+
+    if (!VALID_EXAM_TYPES.has(examType)) {
+      return res.status(400).json({ error: 'Invalid exam type.' });
+    }
+
+    const params = [examType];
+    let sql = `
+      SELECT id, exam_type, grade, question_text, option_a, option_b, option_c, option_d, correct_answer
+      FROM questions
+      WHERE exam_type = $1
+    `;
+
+    if (grade && grade !== 'all') {
+      params.push(normalizeGrade(grade));
+      sql += ` AND grade = $${params.length}`;
+    }
+
+    sql += ` ORDER BY grade ASC, id ASC`;
+
+    const r = await pool.query(sql, params);
+    let rows = r.rows;
+
+    if (search) {
+      rows = rows.filter(q =>
+        `${q.question_text} ${q.option_a} ${q.option_b} ${q.option_c} ${q.option_d} ${q.correct_answer}`
+          .toLowerCase()
+          .includes(search)
+      );
+    }
+
+    return res.json({ questions: rows });
+  } catch (err) {
+    console.error('questions list error:', err);
+    return res.status(500).json({ error: 'Failed to load questions.' });
+  }
+});
+
+app.delete('/api/admin/questions/:id', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid question ID.' });
+    }
+    await pool.query(`DELETE FROM questions WHERE id = $1`, [id]);
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('question delete error:', err);
+    return res.status(500).json({ error: 'Failed to delete question.' });
+  }
+});
+
 async function buildAggregatedResults(query) {
   const grade = normalizeGrade(query.grade);
   const section = normalizeSection(query.section);
