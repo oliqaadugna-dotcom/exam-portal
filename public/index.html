@@ -62,14 +62,6 @@
           <option value="">-- Select Section --</option>
         </select>
       </div>
-      <div class="field">
-        <label for="examType">Exam Type</label>
-        <select id="examType" autocomplete="off" disabled>
-          <option value="test">Test</option>
-          <option value="mid">Mid Exam</option>
-          <option value="final">Final Exam</option>
-        </select>
-      </div>
       <button type="submit" class="primary">Start Exam (Fullscreen)</button>
       <p id="err" class="err-msg"></p>
     </form>
@@ -164,7 +156,6 @@
           sessionStorage.setItem('exam_auth_type', examType);
         } catch (_) {}
 
-        document.getElementById('examType').value = examType;
         document.getElementById('authBox').style.display = 'none';
         document.getElementById('loginBox').style.display = 'block';
         resetLoginForm();
@@ -190,7 +181,6 @@
         gSel.value = grades[0];
         onStudentGradeChange();
       }
-      document.getElementById('examType').value = examType;
     }
 
     function returnToLoginNow() {
@@ -286,7 +276,7 @@
 
     async function startExam() {
       document.getElementById('err').innerText = '';
-      examType = document.getElementById('examType').value || examType;
+      examType = sessionStorage.getItem('exam_auth_type') || examType || 'test';
       const payload = {
         student_no: document.getElementById('sno').value.trim(),
         grade: document.getElementById('grade').value.trim(),
