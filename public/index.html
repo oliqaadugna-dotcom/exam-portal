@@ -20,7 +20,7 @@
   </style>
 </head>
 <body>
-  <!-- 1. Exam PIN Auth Gate (Exam Registration dura dhufa) -->
+  <!-- 1. Exam PIN Auth Gate -->
   <div id="authBox" class="card">
     <h2>Student Authentication</h2>
     <p style="color:#475569; margin-top:0;">Enter the Exam PIN provided by your teacher to access Exam Registration.</p>
@@ -42,9 +42,9 @@
     </form>
   </div>
 
-  <!-- 2. Exam Registration (Auth erga darbee booda mul'ata) -->
+  <!-- 2. Enter full information to start exam -->
   <div id="loginBox" class="card" style="display:none;">
-    <h2>Exam Registration</h2>
+    <h2>Enter full information to start exam</h2>
     <form id="loginForm" autocomplete="off" onsubmit="event.preventDefault(); startExam();">
       <div class="field">
         <label for="sno">Student Number / NO</label>
@@ -113,6 +113,7 @@
 
     function showAuthGate(message = '') {
       examToken = '';
+      examType = 'test';
       try {
         sessionStorage.removeItem('exam_token');
         sessionStorage.removeItem('exam_auth_type');
@@ -194,16 +195,7 @@
       submitted = false;
       clearInterval(timerInterval);
 
-      document.getElementById('examBox').style.display = 'none';
-      document.getElementById('doneBox').style.display = 'none';
-
-      if (examToken || sessionStorage.getItem('exam_token')) {
-        document.getElementById('authBox').style.display = 'none';
-        document.getElementById('loginBox').style.display = 'block';
-        resetLoginForm();
-      } else {
-        showAuthGate('');
-      }
+      showAuthGate('');
     }
 
     async function loadStudentClasses() {
@@ -385,6 +377,14 @@
       });
       const out = await res.json();
 
+      // Clear PIN session immediately after submission so return goes to Student Authentication
+      examToken = '';
+      examType = 'test';
+      try {
+        sessionStorage.removeItem('exam_token');
+        sessionStorage.removeItem('exam_auth_type');
+      } catch (_) {}
+
       student = null;
       questions = [];
       answers = {};
@@ -406,8 +406,8 @@
 
       doneBox.innerHTML = `
         ${summaryHtml}
-        <p style="color:#64748b; font-size:14px;">Student info has been cleared automatically. Returning to registration in 6 seconds.</p>
-        <button type="button" class="primary" onclick="returnToLoginNow()">Next Student (Return)</button>
+        <p style="color:#64748b; font-size:14px;">Student info and PIN session cleared. Returning to Student Authentication in 6 seconds.</p>
+        <button type="button" class="primary" onclick="returnToLoginNow()">Next Student (Authentication)</button>
       `;
 
       setTimeout(() => {
