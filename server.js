@@ -1,5 +1,6 @@
 ﻿require('dotenv').config();
 const express = require('express');
+const crypto = require('crypto');
 const { Pool } = require('pg');
 const XLSX = require('xlsx');
 
@@ -10,6 +11,28 @@ const ADMIN_USER = process.env.ADMIN_USER || 'admin';
 const ADMIN_PASS = process.env.ADMIN_PASS || 'ChangeMe123!';
 
 const VALID_EXAM_TYPES = new Set(['test', 'mid', 'final']);
+
+// In-memory Exam Auth sessions (valid for 2 hours)
+const authSessions = new Map();
+
+function createExamToken(examType) {
+  const token = crypto.randomBytes(24).toString('hex');
+  const exp = Date.now() + 2 * 60 * 60 * 1000;
+  authSessions.set(token, { examType, exp });
+  return token;
+}
+
+function verifyExamToken(req, examType) {
+  const hdr = String(req.headers['x-exam-token'] || '').trim();
+  if (!hdr) return false;
+  const rec = authSessions.get(hdr);
+  if (!rec) return false;
+  if (Date.now() > rec.exp) {
+    authSessions.delete(hdr);
+    return false;
+  }
+  return rec.examType === examType;
+}
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -68,14 +91,20 @@ async function initDb() {
       is_exam_active INTEGER NOT NULL DEFAULT 0,
       question_count INTEGER NOT NULL DEFAULT 10,
       points_per_question REAL NOT NULL DEFAULT 1,
-      duration_minutes INTEGER NOT NULL DEFAULT 12
+      duration_minutes INTEGER NOT NULL DEFAULT 12,
+      exam_pin TEXT NOT NULL DEFAULT '1234'
     );
+  `);
+
+  await pool.query(`
+    ALTER TABLE exam_settings
+    ADD COLUMN IF NOT EXISTS exam_pin TEXT NOT NULL DEFAULT '1234';
   `);
 
   for (const t of ['test', 'mid', 'final']) {
     await pool.query(
-      `INSERT INTO exam_settings (exam_type, is_exam_active, question_count, points_per_question, duration_minutes)
-       VALUES ($1, 0, 10, 1, 12)
+      `INSERT INTO exam_settings (exam_type, is_exam_active, question_count, points_per_question, duration_minutes, exam_pin)
+       VALUES ($1, 0, 10, 1, 12, '1234')
        ON CONFLICT (exam_type) DO NOTHING`,
       [t]
     );
@@ -143,6 +172,36 @@ app.get('/api/classes', async (req, res) => {
   }
 });
 
+// Student PIN Authentication Gate
+app.post('/api/auth/verify', async (req, res) => {
+  try {
+    const examType = String(req.body.exam_type || 'test').toLowerCase();
+    const pin = String(req.body.pin || '').trim();
+
+    if (!VALID_EXAM_TYPES.has(examType) || !pin) {
+      return res.status(400).json({ error: 'Exam type and PIN are required.' });
+    }
+
+    const r = await pool.query(
+      `SELECT is_exam_active, exam_pin FROM exam_settings WHERE exam_type = $1`,
+      [examType]
+    );
+    const row = r.rows[0];
+    if (!row || Number(row.is_exam_active) !== 1) {
+      return res.status(403).json({ error: `${examType.toUpperCase()} exam is currently inactive.` });
+    }
+    if (String(row.exam_pin || '').trim() !== pin) {
+      return res.status(401).json({ error: 'Invalid Exam PIN.' });
+    }
+
+    const token = createExamToken(examType);
+    return res.json({ ok: true, exam_type: examType, token });
+  } catch (err) {
+    console.error('auth/verify error:', err);
+    return res.status(500).json({ error: 'Failed to verify PIN.' });
+  }
+});
+
 app.post('/api/exam/start', async (req, res) => {
   try {
     const studentNo = String(req.body.student_no ?? req.body.no ?? '').trim();
@@ -155,6 +214,9 @@ app.post('/api/exam/start', async (req, res) => {
     }
     if (!VALID_EXAM_TYPES.has(examType)) {
       return res.status(400).json({ error: 'Invalid exam type.' });
+    }
+    if (!verifyExamToken(req, examType)) {
+      return res.status(401).json({ error: 'Please complete Exam PIN authentication first.' });
     }
 
     const stRes = await pool.query(
@@ -238,6 +300,9 @@ app.post('/api/exam/submit', async (req, res) => {
     if (!studentNo || !grade || !section || !VALID_EXAM_TYPES.has(examType)) {
       return res.status(400).json({ error: 'Invalid submission payload.' });
     }
+    if (!verifyExamToken(req, examType)) {
+      return res.status(401).json({ error: 'Unauthorized submission. Please authenticate with Exam PIN.' });
+    }
 
     const stRes = await pool.query(
       `SELECT student_no, student_name, grade, section
@@ -262,10 +327,14 @@ app.post('/api/exam/submit', async (req, res) => {
     }
 
     const settingsRes = await pool.query(
-      `SELECT points_per_question FROM exam_settings WHERE exam_type = $1`,
+      `SELECT is_exam_active, points_per_question FROM exam_settings WHERE exam_type = $1`,
       [examType]
     );
-    const pointsPerQ = Number(settingsRes.rows[0]?.points_per_question) || 1;
+    const settings = settingsRes.rows[0];
+    if (!settings || Number(settings.is_exam_active) !== 1) {
+      return res.status(403).json({ error: `${examType.toUpperCase()} exam is currently inactive.` });
+    }
+    const pointsPerQ = Number(settings.points_per_question) || 1;
 
     const questionIds = Object.keys(answers)
       .map(k => Number(k))
@@ -280,9 +349,6 @@ app.post('/api/exam/submit', async (req, res) => {
         [questionIds, examType, studentGrade]
       );
       const qMap = new Map(qRes.rows.map(r => [Number(r.id), r]));
-
-      console.log('SUBMIT DEBUG:', { examType, studentGrade, status, answers });
-      console.log('FOUND QUESTIONS:', qRes.rows);
 
       for (const [qIdStr, chosen] of Object.entries(answers)) {
         const qId = Number(qIdStr);
@@ -304,8 +370,6 @@ app.post('/api/exam/submit', async (req, res) => {
 
     const totalQuestions = Number(req.body.total_questions) || questionIds.length || 0;
     const score = status === 'Locked' ? 0 : correctCount * pointsPerQ;
-
-    console.log('CORRECT COUNT:', correctCount, 'SCORE:', score);
 
     await pool.query(
       `INSERT INTO results (student_no, student_name, grade, section, exam_type, score, total_questions, status)
@@ -357,16 +421,18 @@ app.post('/api/admin/settings', async (req, res) => {
     const question_count = Math.max(1, Number(req.body.question_count) || 10);
     const points_per_question = Math.max(0.5, Number(req.body.points_per_question) || 1);
     const duration_minutes = Math.max(1, Number(req.body.duration_minutes) || 12);
+    const exam_pin = String(req.body.exam_pin || '1234').trim() || '1234';
 
     await pool.query(
-      `INSERT INTO exam_settings (exam_type, is_exam_active, question_count, points_per_question, duration_minutes)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO exam_settings (exam_type, is_exam_active, question_count, points_per_question, duration_minutes, exam_pin)
+       VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (exam_type) DO UPDATE SET
          is_exam_active = EXCLUDED.is_exam_active,
          question_count = EXCLUDED.question_count,
          points_per_question = EXCLUDED.points_per_question,
-         duration_minutes = EXCLUDED.duration_minutes`,
-      [exam_type, is_exam_active, question_count, points_per_question, duration_minutes]
+         duration_minutes = EXCLUDED.duration_minutes,
+         exam_pin = EXCLUDED.exam_pin`,
+      [exam_type, is_exam_active, question_count, points_per_question, duration_minutes, exam_pin]
     );
 
     return res.json({ ok: true });

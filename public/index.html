@@ -16,10 +16,39 @@
     button { padding: 10px 18px; font-size: 15px; font-weight: 600; cursor: pointer; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; }
     .primary { background: #2563eb; color: #fff; border-color: #2563eb; }
     .success { background: #15803d; color: #fff; border-color: #15803d; }
+    .err-msg { color: #b91c1c; font-weight: 600; margin-top: 10px; }
+    .auth-meta { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; background: #eff6ff; border: 1px solid #bfdbfe; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; font-size: 14px; }
   </style>
 </head>
 <body>
-  <div id="loginBox" class="card">
+  <!-- 1. Exam PIN Auth Gate (Exam Registration dura dhufa) -->
+  <div id="authBox" class="card">
+    <h2>Student Authentication</h2>
+    <p style="color:#475569; margin-top:0;">Enter the Exam PIN provided by your teacher to access Exam Registration.</p>
+    <form id="authForm" autocomplete="off" onsubmit="event.preventDefault(); verifyExamPin();">
+      <div class="field">
+        <label for="authExamType">Exam Type</label>
+        <select id="authExamType" autocomplete="off">
+          <option value="test">Test</option>
+          <option value="mid">Mid Exam</option>
+          <option value="final">Final Exam</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="authPin">Exam PIN</label>
+        <input id="authPin" type="password" autocomplete="off" placeholder="e.g. LAB11-7" required />
+      </div>
+      <button type="submit" class="primary">Verify PIN &amp; Continue</button>
+      <p id="authErr" class="err-msg"></p>
+    </form>
+  </div>
+
+  <!-- 2. Exam Registration (Auth erga darbee booda mul'ata) -->
+  <div id="loginBox" class="card" style="display:none;">
+    <div class="auth-meta">
+      <span id="authBadge">Authenticated: TEST</span>
+      <button type="button" onclick="lockAuthGate()" style="padding:6px 12px; font-size:13px;">Change PIN</button>
+    </div>
     <h2>Exam Registration</h2>
     <form id="loginForm" autocomplete="off" onsubmit="event.preventDefault(); startExam();">
       <div class="field">
@@ -40,14 +69,14 @@
       </div>
       <div class="field">
         <label for="examType">Exam Type</label>
-        <select id="examType" autocomplete="off">
+        <select id="examType" autocomplete="off" disabled>
           <option value="test">Test</option>
           <option value="mid">Mid Exam</option>
           <option value="final">Final Exam</option>
         </select>
       </div>
       <button type="submit" class="primary">Start Exam (Fullscreen)</button>
-      <p id="err" style="color:#b91c1c; font-weight:600;"></p>
+      <p id="err" class="err-msg"></p>
     </form>
   </div>
 
@@ -85,10 +114,78 @@
     let submitted = false;
     let studentClasses = [];
     let pointsPerQuestion = 1;
+    let examToken = '';
+
+    function getAuthHeaders() {
+      const token = examToken || sessionStorage.getItem('exam_token') || '';
+      return {
+        'Content-Type': 'application/json',
+        'x-exam-token': token
+      };
+    }
+
+    function showAuthGate(message = '') {
+      examToken = '';
+      try {
+        sessionStorage.removeItem('exam_token');
+        sessionStorage.removeItem('exam_auth_type');
+      } catch (_) {}
+
+      document.getElementById('examBox').style.display = 'none';
+      document.getElementById('doneBox').style.display = 'none';
+      document.getElementById('loginBox').style.display = 'none';
+      document.getElementById('authBox').style.display = 'block';
+      document.getElementById('authPin').value = '';
+      document.getElementById('authErr').innerText = message;
+    }
+
+    function lockAuthGate() {
+      if (examActive) return;
+      showAuthGate('');
+    }
+
+    async function verifyExamPin() {
+      const chosenType = document.getElementById('authExamType').value;
+      const pin = document.getElementById('authPin').value.trim();
+      const errEl = document.getElementById('authErr');
+      errEl.innerText = '';
+
+      if (!pin) {
+        errEl.innerText = 'Please enter the Exam PIN.';
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/auth/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ exam_type: chosenType, pin })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.token) {
+          errEl.innerText = data.error || 'Invalid Exam PIN.';
+          return;
+        }
+
+        examToken = data.token;
+        examType = data.exam_type || chosenType;
+        try {
+          sessionStorage.setItem('exam_token', examToken);
+          sessionStorage.setItem('exam_auth_type', examType);
+        } catch (_) {}
+
+        document.getElementById('examType').value = examType;
+        document.getElementById('authBadge').innerText = `Authenticated: ${examType.toUpperCase()}`;
+        document.getElementById('authBox').style.display = 'none';
+        document.getElementById('loginBox').style.display = 'block';
+        resetLoginForm();
+      } catch (_) {
+        errEl.innerText = 'Network error while verifying PIN.';
+      }
+    }
 
     function resetLoginForm() {
       try {
-        sessionStorage.clear();
         localStorage.removeItem('exam_student');
         localStorage.removeItem('exam_answers');
       } catch (_) {}
@@ -104,12 +201,11 @@
         gSel.value = grades[0];
         onStudentGradeChange();
       }
-      document.getElementById('examType').value = 'test';
+      document.getElementById('examType').value = examType;
     }
 
     function returnToLoginNow() {
       student = null;
-      examType = 'test';
       questions = [];
       answers = {};
       currentIndex = 0;
@@ -121,8 +217,14 @@
 
       document.getElementById('examBox').style.display = 'none';
       document.getElementById('doneBox').style.display = 'none';
-      document.getElementById('loginBox').style.display = 'block';
-      resetLoginForm();
+
+      if (examToken || sessionStorage.getItem('exam_token')) {
+        document.getElementById('authBox').style.display = 'none';
+        document.getElementById('loginBox').style.display = 'block';
+        resetLoginForm();
+      } else {
+        showAuthGate('');
+      }
     }
 
     async function loadStudentClasses() {
@@ -195,7 +297,7 @@
 
     async function startExam() {
       document.getElementById('err').innerText = '';
-      examType = document.getElementById('examType').value;
+      examType = document.getElementById('examType').value || examType;
       const payload = {
         student_no: document.getElementById('sno').value.trim(),
         grade: document.getElementById('grade').value.trim(),
@@ -205,11 +307,15 @@
 
       const res = await fetch('/api/exam/start', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(payload)
       });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 401) {
+          showAuthGate(data.error || 'Session expired. Please re-enter Exam PIN.');
+          return;
+        }
         document.getElementById('err').innerText = data.error || 'Error starting exam.';
         return;
       }
@@ -287,7 +393,7 @@
 
       const res = await fetch('/api/exam/submit', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           student_no: currentStudent?.student_no,
           grade: currentStudent?.grade,
@@ -333,10 +439,13 @@
     }
 
     window.addEventListener('pageshow', () => {
-      if (!examActive) resetLoginForm();
+      if (!examActive && !examToken && !sessionStorage.getItem('exam_token')) {
+        showAuthGate('');
+      }
     });
 
     loadStudentClasses();
+    showAuthGate('');
   </script>
 </body>
 </html>
