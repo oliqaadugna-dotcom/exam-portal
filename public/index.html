@@ -17,7 +17,6 @@
     .primary { background: #2563eb; color: #fff; border-color: #2563eb; }
     .success { background: #15803d; color: #fff; border-color: #15803d; }
     .err-msg { color: #b91c1c; font-weight: 600; margin-top: 10px; }
-    .auth-meta { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; background: #eff6ff; border: 1px solid #bfdbfe; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; font-size: 14px; }
   </style>
 </head>
 <body>
@@ -45,10 +44,6 @@
 
   <!-- 2. Exam Registration (Auth erga darbee booda mul'ata) -->
   <div id="loginBox" class="card" style="display:none;">
-    <div class="auth-meta">
-      <span id="authBadge">Authenticated: TEST</span>
-      <button type="button" onclick="lockAuthGate()" style="padding:6px 12px; font-size:13px;">Change PIN</button>
-    </div>
     <h2>Exam Registration</h2>
     <form id="loginForm" autocomplete="off" onsubmit="event.preventDefault(); startExam();">
       <div class="field">
@@ -139,11 +134,6 @@
       document.getElementById('authErr').innerText = message;
     }
 
-    function lockAuthGate() {
-      if (examActive) return;
-      showAuthGate('');
-    }
-
     async function verifyExamPin() {
       const chosenType = document.getElementById('authExamType').value;
       const pin = document.getElementById('authPin').value.trim();
@@ -175,7 +165,6 @@
         } catch (_) {}
 
         document.getElementById('examType').value = examType;
-        document.getElementById('authBadge').innerText = `Authenticated: ${examType.toUpperCase()}`;
         document.getElementById('authBox').style.display = 'none';
         document.getElementById('loginBox').style.display = 'block';
         resetLoginForm();
