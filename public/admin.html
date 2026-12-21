@@ -35,7 +35,30 @@
       background-size: auto, auto, 22px 22px, 100% 100%;
       background-attachment: fixed;
     }
-    h2 { margin: 0 0 18px; font-size: 24px; font-weight: 700; color: var(--navy); }
+    .brand-header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .school-logo {
+      width: auto;
+      max-width: 118px;
+      height: 68px;
+      object-fit: contain;
+      border-radius: 12px;
+      background: #ffffff;
+      padding: 4px 8px;
+      border: 1px solid var(--border);
+      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
+    }
+    .school-sub {
+      margin: 2px 0 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    h2 { margin: 0; font-size: 24px; font-weight: 700; color: var(--navy); }
     .card {
       background: var(--card);
       backdrop-filter: blur(8px);
@@ -93,7 +116,13 @@
   </style>
 </head>
 <body>
-  <h2>Admin Dashboard</h2>
+  <div class="brand-header">
+    <img src="/school-logo.png" alt="Keraniyo Medhanialem General Secondary School Logo" class="school-logo" />
+    <div>
+      <h2>Admin Dashboard</h2>
+      <p class="school-sub">Keraniyo Medhanialem General Secondary School</p>
+    </div>
+  </div>
 
   <div class="card">
     <div class="card-header"><h3>1. Upload Student List (Marklist.xlsx)</h3></div>
@@ -144,6 +173,10 @@
         <option value="11">Grade 11</option>
         <option value="12">Grade 12</option>
       </select>
+    </div>
+    <div class="chips">
+      <span class="chip">question_text</span><span class="chip">option_a</span><span class="chip">option_b</span>
+      <span class="chip">option_c</span><span class="chip">option_d</span><span class="chip">correct_answer</span>
     </div>
     <div class="upload-box">
       <input type="file" id="excelFile" accept=".xlsx,.xls" />
