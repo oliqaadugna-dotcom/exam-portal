@@ -41,6 +41,39 @@
       background-attachment: fixed;
     }
 
+    .auth-header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 12px;
+    }
+
+    .auth-logo {
+      width: auto;
+      max-width: 112px;
+      height: 64px;
+      object-fit: contain;
+      border-radius: 10px;
+      background: #ffffff;
+      padding: 4px 8px;
+      border: 1px solid var(--border-soft);
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+      flex-shrink: 0;
+    }
+
+    .auth-header h2 {
+      margin: 0;
+      font-size: 22px;
+      color: var(--navy);
+    }
+
+    .auth-sub {
+      margin: 2px 0 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
     .top-bar {
       display: flex;
       justify-content: space-between;
@@ -207,6 +240,13 @@
         padding: 18px;
         border-radius: 14px;
       }
+      .auth-header {
+        gap: 10px;
+      }
+      .auth-logo {
+        height: 52px;
+        max-width: 92px;
+      }
       .top-bar {
         flex-direction: column;
         align-items: flex-start;
@@ -217,7 +257,13 @@
 <body>
   <!-- 1. Exam PIN Auth Gate -->
   <div id="authBox" class="card">
-    <h2>Student Authentication</h2>
+    <div class="auth-header">
+      <img src="/school-logo.png" alt="Keraniyo Medhanialem General Secondary School Logo" class="auth-logo" />
+      <div>
+        <h2>Student Authentication</h2>
+        <p class="auth-sub">Keraniyo Medhanialem General Secondary School</p>
+      </div>
+    </div>
     <p style="color:#475569; margin-top:0;">Enter the Exam PIN provided by your teacher to access Exam Registration.</p>
     <form id="authForm" autocomplete="off" onsubmit="event.preventDefault(); verifyExamPin();">
       <div class="field">
@@ -572,7 +618,6 @@
       });
       const out = await res.json();
 
-      // Clear PIN session immediately after submission so return goes to Student Authentication
       examToken = '';
       examType = 'test';
       try {
