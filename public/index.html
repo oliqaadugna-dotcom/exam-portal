@@ -358,9 +358,13 @@
     let examToken = '';
     let fullscreenGraceUntil = 0;
 
+    function getDraftKeyFor(type, grade, section, studentNo) {
+      return `exam_draft_${type}_${grade}_${section}_${studentNo}`;
+    }
+
     function getDraftKey() {
       if (!student) return '';
-      return `exam_draft_${examType}_${student.grade}_${student.section}_${student.student_no}`;
+      return getDraftKeyFor(examType, student.grade, student.section, student.student_no);
     }
 
     function setSaveStatus(text) {
@@ -389,6 +393,14 @@
       } catch (_) {
         return null;
       }
+    }
+
+    function clearDraftLocalFor(type, grade, section, studentNo) {
+      const key = getDraftKeyFor(type, grade, section, studentNo);
+      if (!key) return;
+      try {
+        localStorage.removeItem(key);
+      } catch (_) {}
     }
 
     function clearDraftLocal() {
@@ -636,22 +648,29 @@
         return;
       }
 
-      const localDraft = loadDraftLocal();
-      const serverAnswers = data.saved_answers && typeof data.saved_answers === 'object' ? data.saved_answers : {};
-      answers = Object.keys(serverAnswers).length ? serverAnswers : (localDraft?.answers || {});
-      currentIndex = Number(data.current_index ?? localDraft?.currentIndex ?? 0);
+      if (data.resumed) {
+        const localDraft = loadDraftLocal();
+        const serverAnswers = data.saved_answers && typeof data.saved_answers === 'object' ? data.saved_answers : {};
+        answers = Object.keys(serverAnswers).length ? serverAnswers : (localDraft?.answers || {});
+        currentIndex = Number(data.current_index ?? localDraft?.currentIndex ?? 0);
+      } else {
+        clearDraftLocalFor(examType, student.grade, student.section, student.student_no);
+        try { localStorage.removeItem('exam_pending_autosave'); } catch (_) {}
+        answers = {};
+        currentIndex = 0;
+      }
       if (currentIndex < 0 || currentIndex >= questions.length) currentIndex = 0;
 
       submitted = false;
       examActive = true;
       fullscreenGraceUntil = Date.now() + 3000;
 
-      const resumeNote = data.resumed ? ' (Resumed)' : '';
+      const resumeNote = data.resumed ? ' (Resumed)' : ' (Fresh Start)';
       document.getElementById('examTitle').innerText =
         `${student.student_name} (NO: ${student.student_no}, Grade ${student.grade}) — ${examType.toUpperCase()}${resumeNote}`;
       document.getElementById('loginBox').style.display = 'none';
       document.getElementById('examBox').style.display = 'block';
-      setSaveStatus(data.resumed ? 'Resumed & saved' : 'Autosave on');
+      setSaveStatus(data.resumed ? 'Resumed & saved' : 'Fresh attempt');
 
       if (document.documentElement.requestFullscreen) {
         document.documentElement.requestFullscreen().catch(() => {});
