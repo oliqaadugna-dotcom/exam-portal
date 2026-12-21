@@ -4,19 +4,214 @@
   <meta charset="UTF-8" />
   <title>Exam Portal</title>
   <style>
-    body { font-family: "Segoe UI", Arial, sans-serif; max-width: 760px; margin: 30px auto; padding: 0 16px; background: #f8fafc; color: #0f172a; }
-    .top-bar { display: flex; justify-content: space-between; align-items: center; background: #f1f5f9; padding: 12px 16px; border-radius: 10px; margin-bottom: 20px; }
-    .timer { font-size: 20px; font-weight: bold; color: #b91c1c; }
-    .card { border: 1px solid #e2e8f0; background: #fff; border-radius: 12px; padding: 22px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(15,23,42,0.04); }
-    .field { margin-bottom: 14px; }
-    .field label { display: block; font-size: 13px; font-weight: 600; color: #475569; margin-bottom: 6px; }
-    .field input, .field select { width: 100%; max-width: 360px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 15px; background: #fff; }
-    .option { display: block; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 8px; margin: 8px 0; cursor: pointer; }
-    .nav-btns { display: flex; justify-content: space-between; gap: 10px; margin-top: 16px; }
-    button { padding: 10px 18px; font-size: 15px; font-weight: 600; cursor: pointer; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; }
-    .primary { background: #2563eb; color: #fff; border-color: #2563eb; }
-    .success { background: #15803d; color: #fff; border-color: #15803d; }
-    .err-msg { color: #b91c1c; font-weight: 600; margin-top: 10px; }
+    :root {
+      --bg-base: #eef3f9;
+      --bg-tint: #dbeafe;
+      --surface: rgba(255, 255, 255, 0.96);
+      --surface-soft: #f8fafc;
+      --border: #cbd5e1;
+      --border-soft: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --navy: #1e3a5f;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --success: #15803d;
+      --danger: #b91c1c;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: "Segoe UI", Arial, sans-serif;
+      max-width: 760px;
+      margin: 0 auto;
+      min-height: 100vh;
+      padding: 32px 16px 48px;
+      color: var(--text);
+      background-color: var(--bg-base);
+      background-image:
+        radial-gradient(circle at 12% 10%, rgba(37, 99, 235, 0.14) 0%, transparent 42%),
+        radial-gradient(circle at 88% 18%, rgba(14, 165, 233, 0.14) 0%, transparent 40%),
+        radial-gradient(rgba(30, 58, 95, 0.12) 1.1px, transparent 1.1px),
+        linear-gradient(155deg, #f1f5f9 0%, #e8f0fe 52%, #e0f2fe 100%);
+      background-size: auto, auto, 22px 22px, 100% 100%;
+      background-attachment: fixed;
+    }
+
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      background: linear-gradient(135deg, var(--navy) 0%, #2563eb 100%);
+      color: #ffffff;
+      padding: 14px 18px;
+      border-radius: 14px;
+      margin-bottom: 20px;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14);
+    }
+
+    .top-bar span {
+      color: #dbeafe;
+      font-size: 14px;
+    }
+
+    .timer {
+      font-size: 20px;
+      font-weight: bold;
+      color: #fee2e2;
+      background: rgba(185, 28, 28, 0.35);
+      border: 1px solid rgba(254, 202, 202, 0.55);
+      padding: 6px 12px;
+      border-radius: 10px;
+      white-space: nowrap;
+    }
+
+    .card {
+      border: 1px solid var(--border-soft);
+      background: var(--surface);
+      backdrop-filter: blur(8px);
+      border-radius: 16px;
+      padding: 26px;
+      margin-bottom: 16px;
+      box-shadow: 0 14px 32px rgba(15, 23, 42, 0.08);
+    }
+
+    .card h2 {
+      margin-top: 0;
+      margin-bottom: 8px;
+      color: var(--navy);
+      font-size: 22px;
+    }
+
+    .field {
+      margin-bottom: 14px;
+    }
+
+    .field label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .field input,
+    .field select {
+      width: 100%;
+      max-width: 380px;
+      padding: 11px 13px;
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      font-size: 15px;
+      background: #ffffff;
+      color: var(--text);
+      outline: none;
+      transition: border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    .field input:focus,
+    .field select:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+    }
+
+    .option {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 12px 14px;
+      border: 1.5px solid var(--border-soft);
+      background: var(--surface-soft);
+      border-radius: 10px;
+      margin: 10px 0;
+      cursor: pointer;
+      transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
+    }
+
+    .option:hover {
+      background: #eff6ff;
+      border-color: #60a5fa;
+      transform: translateX(2px);
+    }
+
+    .option input[type="radio"] {
+      margin-top: 3px;
+      accent-color: var(--primary);
+    }
+
+    .nav-btns {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    button {
+      padding: 11px 18px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      color: var(--text);
+      transition: background-color 0.18s ease, transform 0.1s ease, box-shadow 0.18s ease;
+    }
+
+    button:hover:not(:disabled) {
+      background: #f1f5f9;
+    }
+
+    button:active:not(:disabled) {
+      transform: scale(0.98);
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .primary {
+      background: linear-gradient(135deg, var(--navy) 0%, var(--primary) 100%);
+      color: #ffffff;
+      border-color: var(--primary);
+      box-shadow: 0 6px 16px rgba(37, 99, 235, 0.22);
+    }
+
+    .primary:hover:not(:disabled) {
+      background: linear-gradient(135deg, #172d4a 0%, var(--primary-hover) 100%);
+    }
+
+    .success {
+      background: var(--success);
+      color: #ffffff;
+      border-color: var(--success);
+      box-shadow: 0 6px 16px rgba(21, 128, 61, 0.2);
+    }
+
+    .err-msg {
+      color: var(--danger);
+      font-weight: 600;
+      margin-top: 10px;
+    }
+
+    @media (max-width: 600px) {
+      body {
+        padding: 16px 12px 32px;
+      }
+      .card {
+        padding: 18px;
+        border-radius: 14px;
+      }
+      .top-bar {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+    }
   </style>
 </head>
 <body>
