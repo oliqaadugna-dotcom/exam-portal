@@ -90,19 +90,6 @@
     .primary:hover { background: linear-gradient(135deg, #172d4a 0%, var(--primary-hover) 100%); }
     .divider { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
     .upload-box { border: 1.5px dashed #cbd5e1; border-radius: 12px; padding: 16px; background: #fafcff; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
-    .chip {
-      font-family: "Times New Roman", Times, serif;
-      font-size: 13px;
-      font-weight: 600;
-      letter-spacing: 0.01em;
-      background: linear-gradient(180deg, #ffffff 0%, #eff6ff 100%);
-      color: var(--navy);
-      padding: 5px 11px;
-      border-radius: 8px;
-      border: 1px solid #bfdbfe;
-      box-shadow: 0 2px 6px rgba(30, 58, 95, 0.08);
-    }
     .msg { font-size: 13px; font-weight: 600; color: var(--success); margin: 10px 0 0; min-height: 18px; }
     .err { color: var(--danger); }
     .filters { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; align-items: center; }
@@ -173,10 +160,6 @@
         <option value="11">Grade 11</option>
         <option value="12">Grade 12</option>
       </select>
-    </div>
-    <div class="chips">
-      <span class="chip">question_text</span><span class="chip">option_a</span><span class="chip">option_b</span>
-      <span class="chip">option_c</span><span class="chip">option_d</span><span class="chip">correct_answer</span>
     </div>
     <div class="upload-box">
       <input type="file" id="excelFile" accept=".xlsx,.xls" />
