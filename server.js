@@ -155,7 +155,6 @@ async function initDb() {
     ADD COLUMN IF NOT EXISTS total_questions INTEGER NOT NULL DEFAULT 0;
   `);
 
-  // HAARAA: Table Autosave & Resume (Ibsaa / Connection yoo badee fi Admin Unlock)
   await pool.query(`
     CREATE TABLE IF NOT EXISTS exam_attempts (
       id SERIAL PRIMARY KEY,
@@ -192,7 +191,6 @@ app.get('/api/classes', async (req, res) => {
   }
 });
 
-// Student PIN Authentication Gate
 app.post('/api/auth/verify', async (req, res) => {
   try {
     const examType = String(req.body.exam_type || 'test').toLowerCase();
@@ -261,7 +259,6 @@ app.post('/api/exam/start', async (req, res) => {
       return res.status(403).json({ error: `${examType.toUpperCase()} exam is currently inactive.` });
     }
 
-    // 1. Yoo xumurame (Submitted/Auto-Submitted/Locked) results keessa jiraate dhowwi
     const existingRes = await pool.query(
       `SELECT id, status, score FROM results
        WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4`,
@@ -273,7 +270,6 @@ app.post('/api/exam/start', async (req, res) => {
       });
     }
 
-    // 2. Yoo attempt in_progress jiraate (Ibsaa / Connection badee deebi'e ykn Admin Unlock godhe)
     const attemptRes = await pool.query(
       `SELECT * FROM exam_attempts
        WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4 AND status = 'in_progress'`,
@@ -318,7 +314,6 @@ app.post('/api/exam/start', async (req, res) => {
       }
     }
 
-    // 3. Attempt haaraa jalqabsiisi
     const limitCount = Math.max(1, Number(settings.question_count) || 10);
     const durationMins = Number(settings.duration_minutes) || 12;
 
@@ -375,7 +370,6 @@ app.post('/api/exam/start', async (req, res) => {
   }
 });
 
-// HAARAA: Autosave Endpoint
 app.post('/api/exam/autosave', async (req, res) => {
   try {
     const studentNo = String(req.body.student_no ?? req.body.no ?? '').trim();
@@ -498,7 +492,6 @@ app.post('/api/exam/submit', async (req, res) => {
       [student.student_no, student.student_name, studentGrade, studentSection, examType, score, totalQuestions, status]
     );
 
-    // Update exam_attempts status & keep answers for Admin Unlock recovery
     await pool.query(
       `UPDATE exam_attempts
        SET answers = $5::jsonb, status = $6, lock_reason = $7, updated_at = CURRENT_TIMESTAMP
@@ -526,7 +519,8 @@ app.post('/api/exam/submit', async (req, res) => {
 // Admin Endpoints (Protected by Basic Auth)
 // ==========================================
 
-// HAARAA: Admin Unlock / Allow Resume for Locked Students
+// Unlock = resume from saved answers & remaining time
+// Reset = clear answers & question_ids, reset timer, restart fresh exam
 app.post('/api/admin/unlock-attempt', async (req, res) => {
   try {
     const studentNo = String(req.body.student_no ?? '').trim();
@@ -539,52 +533,67 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
       return res.status(400).json({ error: 'student_no, grade, and section are required.' });
     }
 
-    if (examType && VALID_EXAM_TYPES.has(examType)) {
+    const hasExam = examType && VALID_EXAM_TYPES.has(examType);
+
+    if (hasExam) {
       await pool.query(
         `DELETE FROM results
          WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4 AND status = 'Locked'`,
         [studentNo, grade, section, examType]
       );
+
       if (resetTimer) {
         await pool.query(
           `UPDATE exam_attempts
-           SET status = 'in_progress', lock_reason = '', started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4 AND status = 'Locked'`,
+           SET question_ids = '[]'::jsonb,
+               answers = '{}'::jsonb,
+               current_index = 0,
+               started_at = CURRENT_TIMESTAMP,
+               status = 'in_progress',
+               lock_reason = '',
+               updated_at = CURRENT_TIMESTAMP
+           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4`,
           [studentNo, grade, section, examType]
         );
       } else {
         await pool.query(
           `UPDATE exam_attempts
            SET status = 'in_progress', lock_reason = '', updated_at = CURRENT_TIMESTAMP
-           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4 AND status = 'Locked'`,
+           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4`,
           [studentNo, grade, section, examType]
         );
       }
     } else {
-      // Unlock all Locked exams for this student
       await pool.query(
         `DELETE FROM results
          WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND status = 'Locked'`,
         [studentNo, grade, section]
       );
+
       if (resetTimer) {
         await pool.query(
           `UPDATE exam_attempts
-           SET status = 'in_progress', lock_reason = '', started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND status = 'Locked'`,
+           SET question_ids = '[]'::jsonb,
+               answers = '{}'::jsonb,
+               current_index = 0,
+               started_at = CURRENT_TIMESTAMP,
+               status = 'in_progress',
+               lock_reason = '',
+               updated_at = CURRENT_TIMESTAMP
+           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3`,
           [studentNo, grade, section]
         );
       } else {
         await pool.query(
           `UPDATE exam_attempts
            SET status = 'in_progress', lock_reason = '', updated_at = CURRENT_TIMESTAMP
-           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND status = 'Locked'`,
+           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3`,
           [studentNo, grade, section]
         );
       }
     }
 
-    return res.json({ ok: true });
+    return res.json({ ok: true, reset_timer: resetTimer });
   } catch (err) {
     console.error('unlock-attempt error:', err);
     return res.status(500).json({ error: 'Failed to unlock student attempt.' });
@@ -873,8 +882,9 @@ async function buildAggregatedResults(query) {
     const totalScore =
       (testScore ?? 0) + (midScore ?? 0) + (finalScore ?? 0);
 
+    const lockedExamTypes = ['test', 'mid', 'final'].filter(t => rec[t]?.status === 'Locked');
     const statuses = [rec.test?.status, rec.mid?.status, rec.final?.status].filter(Boolean);
-    const hasLocked = statuses.includes('Locked');
+    const hasLocked = lockedExamTypes.length > 0;
     const statusSummary = statuses.length ? [...new Set(statuses)].join(', ') : '-';
 
     if (examType !== 'all' && !rec[examType]) continue;
@@ -890,6 +900,7 @@ async function buildAggregatedResults(query) {
       final_score: finalScore,
       total_score: totalScore,
       has_locked: hasLocked,
+      locked_exam_types: lockedExamTypes,
       status_summary: statusSummary
     });
   }

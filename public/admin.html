@@ -597,7 +597,7 @@
         const actionHtml = row.has_locked
           ? `<div class="action-group">
                <button type="button" class="unlock-btn" onclick="unlockStudent('${escapeAttr(row.student_no)}', '${escapeAttr(row.grade)}', '${escapeAttr(row.section)}', false)">Unlock</button>
-               <button type="button" class="unlock-reset-btn" onclick="unlockStudent('${escapeAttr(row.student_no)}', '${escapeAttr(row.grade)}', '${escapeAttr(row.section)}', true)">Unlock + Reset</button>
+               <button type="button" class="unlock-reset-btn" onclick="unlockStudent('${escapeAttr(row.student_no)}', '${escapeAttr(row.grade)}', '${escapeAttr(row.section)}', true)">Reset</button>
              </div>`
           : '-';
 
