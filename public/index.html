@@ -92,6 +92,17 @@
       font-size: 14px;
     }
 
+    .save-pill {
+      display: inline-block;
+      margin-left: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.18);
+      color: #ffffff;
+    }
+
     .timer {
       font-size: 20px;
       font-weight: bold;
@@ -313,6 +324,7 @@
       <div>
         <strong id="examTitle">Exam</strong><br />
         <span id="progressText">Question 1 / 1</span>
+        <span class="save-pill" id="saveStatus">Saved</span>
       </div>
       <div class="timer" id="timerBox">00:00</div>
     </div>
@@ -338,11 +350,93 @@
     let currentIndex = 0;
     let remainingSeconds = 0;
     let timerInterval = null;
+    let autosaveInterval = null;
     let examActive = false;
     let submitted = false;
     let studentClasses = [];
     let pointsPerQuestion = 1;
     let examToken = '';
+    let fullscreenGraceUntil = 0;
+
+    function getDraftKey() {
+      if (!student) return '';
+      return `exam_draft_${examType}_${student.grade}_${student.section}_${student.student_no}`;
+    }
+
+    function setSaveStatus(text) {
+      const el = document.getElementById('saveStatus');
+      if (el) el.innerText = text;
+    }
+
+    function saveDraftLocal() {
+      const key = getDraftKey();
+      if (!key) return;
+      try {
+        localStorage.setItem(key, JSON.stringify({
+          answers,
+          currentIndex,
+          updatedAt: Date.now()
+        }));
+      } catch (_) {}
+    }
+
+    function loadDraftLocal() {
+      const key = getDraftKey();
+      if (!key) return null;
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function clearDraftLocal() {
+      const key = getDraftKey();
+      if (!key) return;
+      try {
+        localStorage.removeItem(key);
+      } catch (_) {}
+    }
+
+    async function flushAutosaveToServer() {
+      if (!examActive || submitted || !student) return;
+      const payload = {
+        student_no: student.student_no,
+        grade: student.grade,
+        section: student.section,
+        exam_type: examType,
+        answers,
+        current_index: currentIndex
+      };
+
+      if (!navigator.onLine) {
+        try {
+          localStorage.setItem('exam_pending_autosave', JSON.stringify(payload));
+        } catch (_) {}
+        setSaveStatus('Offline (saved locally)');
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/exam/autosave', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          try { localStorage.removeItem('exam_pending_autosave'); } catch (_) {}
+          setSaveStatus('Autosaved');
+        } else {
+          setSaveStatus('Local backup');
+        }
+      } catch (_) {
+        try {
+          localStorage.setItem('exam_pending_autosave', JSON.stringify(payload));
+        } catch (_) {}
+        setSaveStatus('Offline (saved locally)');
+      }
+    }
 
     function getAuthHeaders() {
       const token = examToken || sessionStorage.getItem('exam_token') || '';
@@ -407,11 +501,6 @@
     }
 
     function resetLoginForm() {
-      try {
-        localStorage.removeItem('exam_student');
-        localStorage.removeItem('exam_answers');
-      } catch (_) {}
-
       const form = document.getElementById('loginForm');
       if (form) form.reset();
       document.getElementById('sno').value = '';
@@ -435,6 +524,7 @@
       examActive = false;
       submitted = false;
       clearInterval(timerInterval);
+      clearInterval(autosaveInterval);
 
       showAuthGate('');
     }
@@ -480,10 +570,16 @@
       return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
     }
 
-    function startTimer(minutes) {
-      remainingSeconds = Math.max(1, Math.round(Number(minutes || 1) * 60));
+    function startTimerFromSeconds(seconds) {
+      remainingSeconds = Math.max(0, Math.floor(Number(seconds || 0)));
       document.getElementById('timerBox').innerText = formatTime(remainingSeconds);
       clearInterval(timerInterval);
+
+      if (remainingSeconds <= 0) {
+        submitExam('Auto-Submitted', 'Exam time expired and the submission was automatic.');
+        return;
+      }
+
       timerInterval = setInterval(() => {
         remainingSeconds--;
         document.getElementById('timerBox').innerText = formatTime(remainingSeconds);
@@ -540,21 +636,37 @@
         return;
       }
 
-      currentIndex = 0;
-      answers = {};
+      const localDraft = loadDraftLocal();
+      const serverAnswers = data.saved_answers && typeof data.saved_answers === 'object' ? data.saved_answers : {};
+      answers = Object.keys(serverAnswers).length ? serverAnswers : (localDraft?.answers || {});
+      currentIndex = Number(data.current_index ?? localDraft?.currentIndex ?? 0);
+      if (currentIndex < 0 || currentIndex >= questions.length) currentIndex = 0;
+
       submitted = false;
       examActive = true;
+      fullscreenGraceUntil = Date.now() + 3000;
 
-      document.getElementById('examTitle').innerText = `${student.student_name} (NO: ${student.student_no}, Grade ${student.grade}) — ${examType.toUpperCase()}`;
+      const resumeNote = data.resumed ? ' (Resumed)' : '';
+      document.getElementById('examTitle').innerText =
+        `${student.student_name} (NO: ${student.student_no}, Grade ${student.grade}) — ${examType.toUpperCase()}${resumeNote}`;
       document.getElementById('loginBox').style.display = 'none';
       document.getElementById('examBox').style.display = 'block';
+      setSaveStatus(data.resumed ? 'Resumed & saved' : 'Autosave on');
 
       if (document.documentElement.requestFullscreen) {
         document.documentElement.requestFullscreen().catch(() => {});
       }
 
       renderCurrentQuestion();
-      startTimer(data.duration_minutes);
+
+      const initialSeconds =
+        typeof data.remaining_seconds === 'number'
+          ? data.remaining_seconds
+          : Math.max(1, Math.round(Number(data.duration_minutes || 12) * 60));
+      startTimerFromSeconds(initialSeconds);
+
+      clearInterval(autosaveInterval);
+      autosaveInterval = setInterval(flushAutosaveToServer, 20000);
     }
 
     function renderCurrentQuestion() {
@@ -576,24 +688,54 @@
       document.getElementById('submitBtn').style.display = isLast ? 'inline-block' : 'none';
     }
 
-    function selectAnswer(qId, val) { answers[qId] = val; }
-    function prevQuestion() { if (currentIndex > 0) { currentIndex--; renderCurrentQuestion(); } }
-    function nextQuestion() { if (currentIndex < questions.length - 1) { currentIndex++; renderCurrentQuestion(); } }
+    function selectAnswer(qId, val) {
+      answers[qId] = val;
+      saveDraftLocal();
+      flushAutosaveToServer();
+    }
+
+    function prevQuestion() {
+      if (currentIndex > 0) {
+        currentIndex--;
+        saveDraftLocal();
+        renderCurrentQuestion();
+        flushAutosaveToServer();
+      }
+    }
+
+    function nextQuestion() {
+      if (currentIndex < questions.length - 1) {
+        currentIndex++;
+        saveDraftLocal();
+        renderCurrentQuestion();
+        flushAutosaveToServer();
+      }
+    }
 
     function lockExam(reason) {
       if (!examActive || submitted) return;
+      if (Date.now() < fullscreenGraceUntil) return;
       submitExam('Locked', reason);
     }
 
-    document.addEventListener('visibilitychange', () => { if (document.hidden) lockExam('Tab switched or window minimized.'); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) lockExam('Tab switched or window minimized.');
+    });
     window.addEventListener('blur', () => lockExam('Window lost focus.'));
-    document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) lockExam('Exited fullscreen mode.'); });
+    document.addEventListener('fullscreenchange', () => {
+      if (!document.fullscreenElement) lockExam('Exited fullscreen mode.');
+    });
+    window.addEventListener('online', () => {
+      flushAutosaveToServer();
+    });
 
     async function submitExam(status, reason = '') {
       if (submitted) return;
       submitted = true;
       examActive = false;
       clearInterval(timerInterval);
+      clearInterval(autosaveInterval);
+
       if (document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       }
@@ -613,10 +755,14 @@
           exam_type: currentExamType,
           total_questions: totalQuestions,
           answers,
-          status
+          status,
+          lock_reason: reason
         })
       });
       const out = await res.json();
+
+      clearDraftLocal();
+      try { localStorage.removeItem('exam_pending_autosave'); } catch (_) {}
 
       examToken = '';
       examType = 'test';

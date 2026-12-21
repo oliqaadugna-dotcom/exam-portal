@@ -88,6 +88,27 @@
     button:hover { background: #f8fafc; }
     .primary { background: linear-gradient(135deg, var(--navy) 0%, var(--primary) 100%); color: #fff; border-color: var(--primary); }
     .primary:hover { background: linear-gradient(135deg, #172d4a 0%, var(--primary-hover) 100%); }
+    .unlock-btn {
+      padding: 6px 10px;
+      font-size: 12px;
+      border-radius: 7px;
+      border-color: #93c5fd;
+      background: #eff6ff;
+      color: var(--navy);
+      white-space: nowrap;
+    }
+    .unlock-btn:hover { background: #dbeafe; }
+    .unlock-reset-btn {
+      padding: 6px 10px;
+      font-size: 12px;
+      border-radius: 7px;
+      border-color: #fca5a5;
+      background: #fef2f2;
+      color: var(--danger);
+      white-space: nowrap;
+    }
+    .unlock-reset-btn:hover { background: #fee2e2; }
+    .action-group { display: flex; gap: 6px; flex-wrap: wrap; }
     .divider { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
     .upload-box { border: 1.5px dashed #cbd5e1; border-radius: 12px; padding: 16px; background: #fafcff; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
     .msg { font-size: 13px; font-weight: 600; color: var(--success); margin: 10px 0 0; min-height: 18px; }
@@ -196,6 +217,7 @@
       </div>
       <span class="badge" id="resCount">Students: 0</span>
     </div>
+    <p id="resMsg" class="msg" style="margin-top:0; margin-bottom:8px;"></p>
     <div style="overflow-x:auto;">
       <table>
         <thead>
@@ -207,10 +229,11 @@
             <th>Final</th>
             <th>Total</th>
             <th>Status</th>
+            <th>Action</th>
           </tr>
         </thead>
         <tbody id="resultsBody">
-          <tr><td colspan="7">No results found.</td></tr>
+          <tr><td colspan="8">No results found.</td></tr>
         </tbody>
       </table>
     </div>
@@ -436,7 +459,7 @@
         document.getElementById('metaGrade').innerText = 'Grade: -';
         document.getElementById('metaSection').innerText = 'Section: -';
         document.getElementById('resCount').innerText = 'Students: 0';
-        document.getElementById('resultsBody').innerHTML = '<tr><td colspan="7">No results found.</td></tr>';
+        document.getElementById('resultsBody').innerHTML = '<tr><td colspan="8">No results found.</td></tr>';
       } catch (e) {
         setMsg('stMsg', `Failed to clear: ${e.message}`, true);
       }
@@ -509,6 +532,46 @@
       return `${score}`;
     }
 
+    function escapeAttr(val) {
+      return String(val ?? '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    }
+
+    async function unlockStudent(studentNo, grade, section, resetTimer = false) {
+      const selectedExam = document.getElementById('fExamType').value;
+      const examTypePayload = ['test', 'mid', 'final'].includes(selectedExam) ? selectedExam : '';
+      const modeText = resetTimer
+        ? 'Unlock and RESET timer for'
+        : 'Unlock (keep remaining server timer) for';
+
+      const ok = confirm(`${modeText} Student NO ${studentNo} (Grade ${grade}, Section ${section})?`);
+      if (!ok) return;
+
+      try {
+        const res = await fetch('/api/admin/unlock-attempt', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            student_no: studentNo,
+            grade,
+            section,
+            exam_type: examTypePayload,
+            reset_timer: resetTimer
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Unlock failed');
+
+        setMsg(
+          'resMsg',
+          `Unlocked Student NO ${studentNo} (${resetTimer ? 'timer reset' : 'remaining timer kept'}).`
+        );
+        await loadResults();
+      } catch (e) {
+        setMsg('resMsg', `Failed to unlock: ${e.message}`, true);
+      }
+    }
+
     async function loadResults() {
       const gVal = document.getElementById('fGrade').value.trim();
       const sVal = document.getElementById('fSection').value.trim();
@@ -527,20 +590,30 @@
       document.getElementById('resCount').innerText = `Students: ${rows.length}`;
       const tbody = document.getElementById('resultsBody');
       if (!rows.length) {
-        tbody.innerHTML = '<tr><td colspan="7">No results found.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8">No results found.</td></tr>';
         return;
       }
-      tbody.innerHTML = rows.map(row => `
-        <tr>
-          <td>${row.student_no}</td>
-          <td>${row.student_name}</td>
-          <td>${fmtScore(row.test_score)}</td>
-          <td>${fmtScore(row.mid_score)}</td>
-          <td>${fmtScore(row.final_score)}</td>
-          <td><strong>${row.total_score}</strong></td>
-          <td class="${row.has_locked ? 'locked' : 'ok'}">${row.status_summary || '-'}</td>
-        </tr>
-      `).join('');
+      tbody.innerHTML = rows.map(row => {
+        const actionHtml = row.has_locked
+          ? `<div class="action-group">
+               <button type="button" class="unlock-btn" onclick="unlockStudent('${escapeAttr(row.student_no)}', '${escapeAttr(row.grade)}', '${escapeAttr(row.section)}', false)">Unlock</button>
+               <button type="button" class="unlock-reset-btn" onclick="unlockStudent('${escapeAttr(row.student_no)}', '${escapeAttr(row.grade)}', '${escapeAttr(row.section)}', true)">Unlock + Reset</button>
+             </div>`
+          : '-';
+
+        return `
+          <tr>
+            <td>${row.student_no}</td>
+            <td>${row.student_name}</td>
+            <td>${fmtScore(row.test_score)}</td>
+            <td>${fmtScore(row.mid_score)}</td>
+            <td>${fmtScore(row.final_score)}</td>
+            <td><strong>${row.total_score}</strong></td>
+            <td class="${row.has_locked ? 'locked' : 'ok'}">${row.status_summary || '-'}</td>
+            <td>${actionHtml}</td>
+          </tr>
+        `;
+      }).join('');
     }
 
     loadSettings();
