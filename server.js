@@ -15,6 +15,20 @@ const VALID_EXAM_TYPES = new Set(['test', 'mid', 'final']);
 // In-memory Exam Auth sessions (valid for 2 hours)
 const authSessions = new Map();
 
+// Connected Admin dashboards for live updates (SSE)
+const adminClients = new Set();
+
+function broadcastAdminEvent(payload) {
+  const msg = `data: ${JSON.stringify(payload)}\n\n`;
+  for (const res of adminClients) {
+    try {
+      res.write(msg);
+    } catch (_) {
+      adminClients.delete(res);
+    }
+  }
+}
+
 function createExamToken(examType) {
   const token = crypto.randomBytes(24).toString('hex');
   const exp = Date.now() + 2 * 60 * 60 * 1000;
@@ -61,6 +75,31 @@ function requireAdmin(req, res, next) {
 app.use('/admin.html', requireAdmin);
 app.use('/api/admin', requireAdmin);
 app.use(express.static('public'));
+
+// SSE endpoint for real-time Admin Dashboard updates
+app.get('/api/admin/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  adminClients.add(res);
+  res.write(`data: ${JSON.stringify({ type: 'connected' })}\n\n`);
+
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch (_) {
+      clearInterval(keepAlive);
+      adminClients.delete(res);
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    adminClients.delete(res);
+  });
+});
 
 function normalizeGrade(val) {
   const s = String(val ?? '').trim();
@@ -424,6 +463,18 @@ app.post('/api/exam/autosave', async (req, res) => {
       [studentNo, grade, section, examType, JSON.stringify(answers), currentIndex, isLock, lockReason]
     );
 
+    if (isLock) {
+      broadcastAdminEvent({
+        type: 'exam_locked',
+        student_no: studentNo,
+        grade,
+        section,
+        exam_type: examType,
+        status: 'Locked',
+        lock_reason: lockReason
+      });
+    }
+
     return res.json({ ok: true, status: isLock ? 'Locked' : 'in_progress' });
   } catch (err) {
     console.error('exam/autosave error:', err);
@@ -529,6 +580,16 @@ app.post('/api/exam/submit', async (req, res) => {
        WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4`,
       [student.student_no, studentGrade, studentSection, examType, JSON.stringify(answers), status, lockReason]
     );
+
+    broadcastAdminEvent({
+      type: 'exam_submitted',
+      student_no: student.student_no,
+      grade: studentGrade,
+      section: studentSection,
+      exam_type: examType,
+      score,
+      status
+    });
 
     return res.json({
       ok: true,
@@ -643,6 +704,15 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
         );
       }
     }
+
+    broadcastAdminEvent({
+      type: 'attempt_unlocked',
+      student_no: studentNo,
+      grade,
+      section,
+      exam_type: examType || 'all',
+      reset_timer: resetTimer
+    });
 
     return res.json({ ok: true, reset_timer: resetTimer });
   } catch (err) {
@@ -1031,4 +1101,3 @@ initDb()
     console.error('Failed to initialize database:', err);
     process.exit(1);
   });
-  
