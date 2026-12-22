@@ -830,7 +830,7 @@
 
       doneBox.innerHTML = `
         ${summaryHtml}
-        <p style="color:#64748b; font-size:14px;">Student info and PIN session cleared. Returning to Student Authentication in 6 seconds.</p>
+        <p style="color:#64748b; font-size:14px;">Student info and PIN session cleared. Returning to Student Authentication in 15 seconds.</p>
         <button type="button" class="primary" onclick="returnToLoginNow()">Next Student (Authentication)</button>
       `;
 
@@ -838,7 +838,7 @@
         if (document.getElementById('doneBox').style.display === 'block') {
           returnToLoginNow();
         }
-      }, 6000);
+      }, 15000);
     }
 
     window.addEventListener('pageshow', () => {
