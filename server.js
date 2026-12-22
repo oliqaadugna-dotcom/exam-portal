@@ -9,6 +9,7 @@ const PORT = Number(process.env.PORT || 3000);
 
 const ADMIN_USER = process.env.ADMIN_USER || 'admin';
 const ADMIN_PASS = process.env.ADMIN_PASS || 'ChangeMe123!';
+const DEFAULT_ACADEMIC_YEAR = String(process.env.ACADEMIC_YEAR || '2026/27').trim();
 
 const VALID_EXAM_TYPES = new Set(['test', 'mid', 'final']);
 
@@ -111,6 +112,11 @@ function normalizeSection(val) {
   return String(val ?? '').trim().toUpperCase();
 }
 
+function normalizeAcademicYear(val) {
+  const s = String(val ?? '').trim();
+  return s || DEFAULT_ACADEMIC_YEAR;
+}
+
 async function initDb() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS students (
@@ -120,8 +126,19 @@ async function initDb() {
       sex TEXT DEFAULT '',
       grade TEXT NOT NULL,
       section TEXT NOT NULL,
-      UNIQUE (student_no, grade, section)
+      academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}',
+      UNIQUE (student_no, grade, section, academic_year)
     );
+  `);
+
+  await pool.query(`
+    ALTER TABLE students
+    ADD COLUMN IF NOT EXISTS academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}';
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_students_grade_section_year
+    ON students (grade, section, academic_year);
   `);
 
   await pool.query(`
@@ -180,18 +197,25 @@ async function initDb() {
       student_name TEXT NOT NULL,
       grade TEXT NOT NULL,
       section TEXT NOT NULL,
+      academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}',
       exam_type TEXT NOT NULL,
       score REAL NOT NULL DEFAULT 0,
       total_questions INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'Submitted',
       submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      UNIQUE (student_no, grade, section, exam_type)
+      UNIQUE (student_no, grade, section, exam_type, academic_year)
     );
   `);
 
   await pool.query(`
     ALTER TABLE results
-    ADD COLUMN IF NOT EXISTS total_questions INTEGER NOT NULL DEFAULT 0;
+    ADD COLUMN IF NOT EXISTS total_questions INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}';
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_results_grade_section_exam_year
+    ON results (grade, section, exam_type, academic_year);
   `);
 
   await pool.query(`
@@ -200,6 +224,7 @@ async function initDb() {
       student_no TEXT NOT NULL,
       grade TEXT NOT NULL,
       section TEXT NOT NULL,
+      academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}',
       exam_type TEXT NOT NULL,
       question_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
       answers JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -211,14 +236,20 @@ async function initDb() {
       status TEXT NOT NULL DEFAULT 'in_progress',
       lock_reason TEXT DEFAULT '',
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      UNIQUE (student_no, grade, section, exam_type)
+      UNIQUE (student_no, grade, section, exam_type, academic_year)
     );
   `);
 
   await pool.query(`
     ALTER TABLE exam_attempts
     ADD COLUMN IF NOT EXISTS locked_at TIMESTAMP NULL,
-    ADD COLUMN IF NOT EXISTS paused_seconds INTEGER NOT NULL DEFAULT 0;
+    ADD COLUMN IF NOT EXISTS paused_seconds INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}';
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_attempts_grade_section_exam_year
+    ON exam_attempts (grade, section, exam_type, academic_year);
   `);
 }
 
@@ -228,10 +259,15 @@ async function initDb() {
 
 app.get('/api/classes', async (req, res) => {
   try {
+    const academicYear = normalizeAcademicYear(req.query.academic_year);
     const r = await pool.query(
-      `SELECT DISTINCT grade, section FROM students ORDER BY grade, section`
+      `SELECT DISTINCT grade, section, academic_year
+       FROM students
+       WHERE academic_year = $1
+       ORDER BY grade, section`,
+      [academicYear]
     );
-    return res.json({ classes: r.rows });
+    return res.json({ academic_year: academicYear, classes: r.rows });
   } catch (err) {
     console.error('public classes error:', err);
     return res.status(500).json({ error: 'Failed to load classes.' });
@@ -272,6 +308,7 @@ app.post('/api/exam/start', async (req, res) => {
     const studentNo = String(req.body.student_no ?? req.body.no ?? '').trim();
     const grade = normalizeGrade(req.body.grade);
     const section = normalizeSection(req.body.section);
+    const academicYear = normalizeAcademicYear(req.body.academic_year);
     const examType = String(req.body.exam_type || 'test').toLowerCase();
 
     if (!studentNo || !grade || !section) {
@@ -285,13 +322,13 @@ app.post('/api/exam/start', async (req, res) => {
     }
 
     const stRes = await pool.query(
-      `SELECT student_no, student_name, sex, grade, section
+      `SELECT student_no, student_name, sex, grade, section, academic_year
        FROM students
-       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3`,
-      [studentNo, grade, section]
+       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4`,
+      [studentNo, grade, section, academicYear]
     );
     if (!stRes.rows.length) {
-      return res.status(404).json({ error: 'Student not found in marklist for this Grade and Section.' });
+      return res.status(404).json({ error: 'Student not found in marklist for this Grade, Section, and Academic Year.' });
     }
     const student = stRes.rows[0];
     const studentGrade = normalizeGrade(student.grade);
@@ -308,8 +345,8 @@ app.post('/api/exam/start', async (req, res) => {
 
     const existingRes = await pool.query(
       `SELECT id, status, score FROM results
-       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4`,
-      [student.student_no, studentGrade, studentSection, examType]
+       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4 AND academic_year = $5`,
+      [student.student_no, studentGrade, studentSection, examType, academicYear]
     );
     if (existingRes.rows.length) {
       return res.status(409).json({
@@ -319,8 +356,8 @@ app.post('/api/exam/start', async (req, res) => {
 
     const attemptRes = await pool.query(
       `SELECT * FROM exam_attempts
-       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4 AND status = 'in_progress'`,
-      [student.student_no, studentGrade, studentSection, examType]
+       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4 AND academic_year = $5 AND status = 'in_progress'`,
+      [student.student_no, studentGrade, studentSection, examType, academicYear]
     );
 
     if (attemptRes.rows.length) {
@@ -349,6 +386,7 @@ app.post('/api/exam/start', async (req, res) => {
       if (orderedQuestions.length) {
         return res.json({
           resumed: true,
+          academic_year: academicYear,
           student: {
             student_no: student.student_no,
             student_name: student.student_name,
@@ -386,9 +424,9 @@ app.post('/api/exam/start', async (req, res) => {
 
     const qIds = qRes.rows.map(q => q.id);
     await pool.query(
-      `INSERT INTO exam_attempts (student_no, grade, section, exam_type, question_ids, answers, current_index, started_at, locked_at, paused_seconds, duration_minutes, status, lock_reason, updated_at)
-       VALUES ($1, $2, $3, $4, $5::jsonb, '{}'::jsonb, 0, CURRENT_TIMESTAMP, NULL, 0, $6, 'in_progress', '', CURRENT_TIMESTAMP)
-       ON CONFLICT (student_no, grade, section, exam_type) DO UPDATE SET
+      `INSERT INTO exam_attempts (student_no, grade, section, academic_year, exam_type, question_ids, answers, current_index, started_at, locked_at, paused_seconds, duration_minutes, status, lock_reason, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, '{}'::jsonb, 0, CURRENT_TIMESTAMP, NULL, 0, $7, 'in_progress', '', CURRENT_TIMESTAMP)
+       ON CONFLICT (student_no, grade, section, exam_type, academic_year) DO UPDATE SET
          question_ids = EXCLUDED.question_ids,
          answers = '{}'::jsonb,
          current_index = 0,
@@ -399,11 +437,12 @@ app.post('/api/exam/start', async (req, res) => {
          status = 'in_progress',
          lock_reason = '',
          updated_at = CURRENT_TIMESTAMP`,
-      [student.student_no, studentGrade, studentSection, examType, JSON.stringify(qIds), durationMins]
+      [student.student_no, studentGrade, studentSection, academicYear, examType, JSON.stringify(qIds), durationMins]
     );
 
     return res.json({
       resumed: false,
+      academic_year: academicYear,
       student: {
         student_no: student.student_no,
         student_name: student.student_name,
@@ -429,6 +468,7 @@ app.post('/api/exam/autosave', async (req, res) => {
     const studentNo = String(req.body.student_no ?? req.body.no ?? '').trim();
     const grade = normalizeGrade(req.body.grade);
     const section = normalizeSection(req.body.section);
+    const academicYear = normalizeAcademicYear(req.body.academic_year);
     const examType = String(req.body.exam_type || 'test').toLowerCase();
     const answers = req.body.answers && typeof req.body.answers === 'object' ? req.body.answers : {};
     const currentIndex = Math.max(0, Number(req.body.current_index) || 0);
@@ -446,21 +486,22 @@ app.post('/api/exam/autosave', async (req, res) => {
 
     await pool.query(
       `UPDATE exam_attempts
-       SET answers = $5::jsonb,
-           current_index = $6,
-           status = CASE WHEN $7 THEN 'Locked' ELSE status END,
-           lock_reason = CASE WHEN $7 THEN $8 ELSE lock_reason END,
+       SET answers = $6::jsonb,
+           current_index = $7,
+           status = CASE WHEN $8 THEN 'Locked' ELSE status END,
+           lock_reason = CASE WHEN $8 THEN $9 ELSE lock_reason END,
            locked_at = CASE
-             WHEN $7 AND status <> 'Locked' THEN CURRENT_TIMESTAMP
+             WHEN $8 AND status <> 'Locked' THEN CURRENT_TIMESTAMP
              ELSE locked_at
            END,
            updated_at = CURRENT_TIMESTAMP
        WHERE student_no = $1
          AND grade = $2
          AND UPPER(section) = $3
-         AND exam_type = $4
-         AND (status = 'in_progress' OR $7)`,
-      [studentNo, grade, section, examType, JSON.stringify(answers), currentIndex, isLock, lockReason]
+         AND academic_year = $4
+         AND exam_type = $5
+         AND (status = 'in_progress' OR $8)`,
+      [studentNo, grade, section, academicYear, examType, JSON.stringify(answers), currentIndex, isLock, lockReason]
     );
 
     if (isLock) {
@@ -469,6 +510,7 @@ app.post('/api/exam/autosave', async (req, res) => {
         student_no: studentNo,
         grade,
         section,
+        academic_year: academicYear,
         exam_type: examType,
         status: 'Locked',
         lock_reason: lockReason
@@ -487,6 +529,7 @@ app.post('/api/exam/submit', async (req, res) => {
     const studentNo = String(req.body.student_no ?? req.body.no ?? '').trim();
     const grade = normalizeGrade(req.body.grade);
     const section = normalizeSection(req.body.section);
+    const academicYear = normalizeAcademicYear(req.body.academic_year);
     const examType = String(req.body.exam_type || 'test').toLowerCase();
     const status = ['Submitted', 'Auto-Submitted', 'Locked'].includes(req.body.status)
       ? req.body.status
@@ -502,10 +545,10 @@ app.post('/api/exam/submit', async (req, res) => {
     }
 
     const stRes = await pool.query(
-      `SELECT student_no, student_name, grade, section
+      `SELECT student_no, student_name, grade, section, academic_year
        FROM students
-       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3`,
-      [studentNo, grade, section]
+       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4`,
+      [studentNo, grade, section, academicYear]
     );
     if (!stRes.rows.length) {
       return res.status(404).json({ error: 'Student record not found.' });
@@ -516,8 +559,8 @@ app.post('/api/exam/submit', async (req, res) => {
 
     const existingRes = await pool.query(
       `SELECT score, total_questions, status FROM results
-       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4`,
-      [student.student_no, studentGrade, studentSection, examType]
+       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4 AND academic_year = $5`,
+      [student.student_no, studentGrade, studentSection, examType, academicYear]
     );
     if (existingRes.rows.length) {
       return res.status(409).json({ error: 'Duplicate submission is not allowed.' });
@@ -569,16 +612,16 @@ app.post('/api/exam/submit', async (req, res) => {
     const score = status === 'Locked' ? 0 : correctCount * pointsPerQ;
 
     await pool.query(
-      `INSERT INTO results (student_no, student_name, grade, section, exam_type, score, total_questions, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [student.student_no, student.student_name, studentGrade, studentSection, examType, score, totalQuestions, status]
+      `INSERT INTO results (student_no, student_name, grade, section, academic_year, exam_type, score, total_questions, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [student.student_no, student.student_name, studentGrade, studentSection, academicYear, examType, score, totalQuestions, status]
     );
 
     await pool.query(
       `UPDATE exam_attempts
-       SET answers = $5::jsonb, status = $6, lock_reason = $7, updated_at = CURRENT_TIMESTAMP
-       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4`,
-      [student.student_no, studentGrade, studentSection, examType, JSON.stringify(answers), status, lockReason]
+       SET answers = $6::jsonb, status = $7, lock_reason = $8, updated_at = CURRENT_TIMESTAMP
+       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4 AND exam_type = $5`,
+      [student.student_no, studentGrade, studentSection, academicYear, examType, JSON.stringify(answers), status, lockReason]
     );
 
     broadcastAdminEvent({
@@ -586,6 +629,7 @@ app.post('/api/exam/submit', async (req, res) => {
       student_no: student.student_no,
       grade: studentGrade,
       section: studentSection,
+      academic_year: academicYear,
       exam_type: examType,
       score,
       status
@@ -611,13 +655,12 @@ app.post('/api/exam/submit', async (req, res) => {
 // Admin Endpoints (Protected by Basic Auth)
 // ==========================================
 
-// Unlock = resume from saved answers & paused/remaining time
-// Reset = clear answers & question_ids, reset timer, restart fresh exam
 app.post('/api/admin/unlock-attempt', async (req, res) => {
   try {
     const studentNo = String(req.body.student_no ?? '').trim();
     const grade = normalizeGrade(req.body.grade);
     const section = normalizeSection(req.body.section);
+    const academicYear = normalizeAcademicYear(req.body.academic_year);
     const examType = String(req.body.exam_type || '').toLowerCase();
     const resetTimer = Boolean(req.body.reset_timer);
 
@@ -630,8 +673,8 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
     if (hasExam) {
       await pool.query(
         `DELETE FROM results
-         WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4 AND status = 'Locked'`,
-        [studentNo, grade, section, examType]
+         WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4 AND exam_type = $5 AND status = 'Locked'`,
+        [studentNo, grade, section, academicYear, examType]
       );
 
       if (resetTimer) {
@@ -646,8 +689,8 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
                status = 'in_progress',
                lock_reason = '',
                updated_at = CURRENT_TIMESTAMP
-           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4`,
-          [studentNo, grade, section, examType]
+           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4 AND exam_type = $5`,
+          [studentNo, grade, section, academicYear, examType]
         );
       } else {
         await pool.query(
@@ -661,15 +704,15 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
                status = 'in_progress',
                lock_reason = '',
                updated_at = CURRENT_TIMESTAMP
-           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4`,
-          [studentNo, grade, section, examType]
+           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4 AND exam_type = $5`,
+          [studentNo, grade, section, academicYear, examType]
         );
       }
     } else {
       await pool.query(
         `DELETE FROM results
-         WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND status = 'Locked'`,
-        [studentNo, grade, section]
+         WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4 AND status = 'Locked'`,
+        [studentNo, grade, section, academicYear]
       );
 
       if (resetTimer) {
@@ -684,8 +727,8 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
                status = 'in_progress',
                lock_reason = '',
                updated_at = CURRENT_TIMESTAMP
-           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3`,
-          [studentNo, grade, section]
+           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4`,
+          [studentNo, grade, section, academicYear]
         );
       } else {
         await pool.query(
@@ -699,8 +742,8 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
                status = 'in_progress',
                lock_reason = '',
                updated_at = CURRENT_TIMESTAMP
-           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3`,
-          [studentNo, grade, section]
+           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4`,
+          [studentNo, grade, section, academicYear]
         );
       }
     }
@@ -710,6 +753,7 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
       student_no: studentNo,
       grade,
       section,
+      academic_year: academicYear,
       exam_type: examType || 'all',
       reset_timer: resetTimer
     });
@@ -768,9 +812,20 @@ app.post('/api/admin/settings', async (req, res) => {
 
 app.get('/api/admin/classes', async (req, res) => {
   try {
-    const r = await pool.query(
-      `SELECT DISTINCT grade, section FROM students ORDER BY grade, section`
-    );
+    const academicYear = String(req.query.academic_year || '').trim();
+    const r = academicYear
+      ? await pool.query(
+          `SELECT DISTINCT grade, section, academic_year
+           FROM students
+           WHERE academic_year = $1
+           ORDER BY academic_year DESC, grade, section`,
+          [academicYear]
+        )
+      : await pool.query(
+          `SELECT DISTINCT grade, section, academic_year
+           FROM students
+           ORDER BY academic_year DESC, grade, section`
+        );
     return res.json({ classes: r.rows });
   } catch (err) {
     console.error('classes error:', err);
@@ -780,6 +835,7 @@ app.get('/api/admin/classes', async (req, res) => {
 
 app.post('/api/admin/students-bulk', async (req, res) => {
   try {
+    const academicYear = normalizeAcademicYear(req.body.academic_year);
     const list = Array.isArray(req.body.students) ? req.body.students : [];
     let inserted = 0;
 
@@ -789,20 +845,21 @@ app.post('/api/admin/students-bulk', async (req, res) => {
       const sex = String(s.sex ?? '').trim();
       const grade = normalizeGrade(s.grade);
       const section = normalizeSection(s.section);
+      const rowYear = normalizeAcademicYear(s.academic_year ?? academicYear);
       if (!student_no || !student_name || !grade || !section) continue;
 
       await pool.query(
-        `INSERT INTO students (student_no, student_name, sex, grade, section)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (student_no, grade, section) DO UPDATE SET
+        `INSERT INTO students (student_no, student_name, sex, grade, section, academic_year)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (student_no, grade, section, academic_year) DO UPDATE SET
            student_name = EXCLUDED.student_name,
            sex = EXCLUDED.sex`,
-        [student_no, student_name, sex, grade, section]
+        [student_no, student_name, sex, grade, section, rowYear]
       );
       inserted += 1;
     }
 
-    return res.json({ inserted });
+    return res.json({ inserted, academic_year: academicYear });
   } catch (err) {
     console.error('students-bulk error:', err);
     return res.status(500).json({ error: 'Failed to import students.' });
@@ -811,12 +868,22 @@ app.post('/api/admin/students-bulk', async (req, res) => {
 
 app.get('/api/admin/students-count', async (req, res) => {
   try {
-    const r = await pool.query(
-      `SELECT grade, section, COUNT(*)::int AS cnt
-       FROM students
-       GROUP BY grade, section
-       ORDER BY grade, section`
-    );
+    const academicYear = String(req.query.academic_year || '').trim();
+    const r = academicYear
+      ? await pool.query(
+          `SELECT academic_year, grade, section, COUNT(*)::int AS cnt
+           FROM students
+           WHERE academic_year = $1
+           GROUP BY academic_year, grade, section
+           ORDER BY academic_year DESC, grade, section`,
+          [academicYear]
+        )
+      : await pool.query(
+          `SELECT academic_year, grade, section, COUNT(*)::int AS cnt
+           FROM students
+           GROUP BY academic_year, grade, section
+           ORDER BY academic_year DESC, grade, section`
+        );
     return res.json({ rows: r.rows });
   } catch (err) {
     console.error('students-count error:', err);
@@ -826,10 +893,17 @@ app.get('/api/admin/students-count', async (req, res) => {
 
 app.post('/api/admin/students-clear', async (req, res) => {
   try {
-    await pool.query(`DELETE FROM exam_attempts`);
-    await pool.query(`DELETE FROM results`);
-    await pool.query(`DELETE FROM students`);
-    return res.json({ ok: true });
+    const academicYear = String(req.body.academic_year || '').trim();
+    if (academicYear) {
+      await pool.query(`DELETE FROM exam_attempts WHERE academic_year = $1`, [academicYear]);
+      await pool.query(`DELETE FROM results WHERE academic_year = $1`, [academicYear]);
+      await pool.query(`DELETE FROM students WHERE academic_year = $1`, [academicYear]);
+    } else {
+      await pool.query(`DELETE FROM exam_attempts`);
+      await pool.query(`DELETE FROM results`);
+      await pool.query(`DELETE FROM students`);
+    }
+    return res.json({ ok: true, academic_year: academicYear || 'all' });
   } catch (err) {
     console.error('students-clear error:', err);
     return res.status(500).json({ error: 'Failed to clear students.' });
@@ -956,46 +1030,50 @@ app.delete('/api/admin/questions/:id', async (req, res) => {
 async function buildAggregatedResults(query) {
   const grade = normalizeGrade(query.grade);
   const section = normalizeSection(query.section);
+  const academicYear = String(query.academic_year || '').trim();
   const examType = String(query.exam_type || 'all').toLowerCase();
   const statusFilter = String(query.status || 'all');
   const search = String(query.search || '').trim().toLowerCase();
 
   const stRows = await pool.query(
-    `SELECT student_no, student_name, grade, section
+    `SELECT student_no, student_name, grade, section, academic_year
      FROM students
      WHERE ($1 = '' OR grade = $1)
        AND ($2 = '' OR UPPER(section) = $2)
+       AND ($3 = '' OR academic_year = $3)
      ORDER BY CAST(NULLIF(regexp_replace(student_no, '[^0-9]', '', 'g'), '') AS INTEGER), student_no`,
-    [grade, section]
+    [grade, section, academicYear]
   );
 
   const resRows = await pool.query(
-    `SELECT student_no, grade, section, exam_type, score, status
+    `SELECT student_no, grade, section, academic_year, exam_type, score, status
      FROM results
      WHERE ($1 = '' OR grade = $1)
-       AND ($2 = '' OR UPPER(section) = $2)`,
-    [grade, section]
+       AND ($2 = '' OR UPPER(section) = $2)
+       AND ($3 = '' OR academic_year = $3)`,
+    [grade, section, academicYear]
   );
 
   const attRows = await pool.query(
-    `SELECT student_no, grade, section, exam_type, status
+    `SELECT student_no, grade, section, academic_year, exam_type, status
      FROM exam_attempts
      WHERE ($1 = '' OR grade = $1)
        AND ($2 = '' OR UPPER(section) = $2)
+       AND ($3 = '' OR academic_year = $3)
        AND status = 'Locked'`,
-    [grade, section]
+    [grade, section, academicYear]
   );
 
   const mapByStudent = new Map();
   for (const r of resRows.rows) {
-    const key = `${r.student_no}|${normalizeGrade(r.grade)}|${normalizeSection(r.section)}`;
+    const key = `${r.student_no}|${normalizeGrade(r.grade)}|${normalizeSection(r.section)}|${normalizeAcademicYear(r.academic_year)}`;
     if (!mapByStudent.has(key)) mapByStudent.set(key, {});
     mapByStudent.get(key)[r.exam_type] = r;
   }
 
   const lockedMapByStudent = new Map();
   for (const a of attRows.rows) {
-    const key = `${a.student_no}|${normalizeGrade(a.grade)}|${normalizeSection(a.section)}`;
+    const key = `${a.student_no}|${normalizeGrade(a.grade)}|${normalizeSection(a.section)}|${normalizeAcademicYear(a.academic_year)}`;
     if (!lockedMapByStudent.has(key)) lockedMapByStudent.set(key, new Set());
     lockedMapByStudent.get(key).add(a.exam_type);
   }
@@ -1004,7 +1082,8 @@ async function buildAggregatedResults(query) {
   for (const s of stRows.rows) {
     const sGrade = normalizeGrade(s.grade);
     const sSection = normalizeSection(s.section);
-    const key = `${s.student_no}|${sGrade}|${sSection}`;
+    const sYear = normalizeAcademicYear(s.academic_year);
+    const key = `${s.student_no}|${sGrade}|${sSection}|${sYear}`;
     const rec = mapByStudent.get(key) || {};
     const lockedSet = lockedMapByStudent.get(key) || new Set();
 
@@ -1039,6 +1118,7 @@ async function buildAggregatedResults(query) {
       student_name: s.student_name,
       grade: sGrade,
       section: sSection,
+      academic_year: sYear,
       test_score: testScore,
       mid_score: midScore,
       final_score: finalScore,
@@ -1070,6 +1150,7 @@ app.get('/api/admin/export-excel', async (req, res) => {
       'Student Name': r.student_name,
       Grade: r.grade,
       Section: r.section,
+      'Academic Year': r.academic_year,
       Test: r.test_score ?? '',
       Mid: r.mid_score ?? '',
       Final: r.final_score ?? '',
