@@ -378,6 +378,8 @@ app.post('/api/exam/autosave', async (req, res) => {
     const examType = String(req.body.exam_type || 'test').toLowerCase();
     const answers = req.body.answers && typeof req.body.answers === 'object' ? req.body.answers : {};
     const currentIndex = Math.max(0, Number(req.body.current_index) || 0);
+    const trigger = String(req.body.trigger || 'interruption');
+    const lockReason = String(req.body.lock_reason || '').trim();
 
     if (!studentNo || !grade || !section || !VALID_EXAM_TYPES.has(examType)) {
       return res.status(400).json({ error: 'Invalid autosave payload.' });
@@ -386,14 +388,24 @@ app.post('/api/exam/autosave', async (req, res) => {
       return res.status(401).json({ error: 'Unauthorized autosave.' });
     }
 
+    const isLock = trigger === 'locked';
+
     await pool.query(
       `UPDATE exam_attempts
-       SET answers = $5::jsonb, current_index = $6, updated_at = CURRENT_TIMESTAMP
-       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4 AND status = 'in_progress'`,
-      [studentNo, grade, section, examType, JSON.stringify(answers), currentIndex]
+       SET answers = $5::jsonb,
+           current_index = $6,
+           status = CASE WHEN $7 THEN 'Locked' ELSE status END,
+           lock_reason = CASE WHEN $7 THEN $8 ELSE lock_reason END,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE student_no = $1
+         AND grade = $2
+         AND UPPER(section) = $3
+         AND exam_type = $4
+         AND (status = 'in_progress' OR $7)`,
+      [studentNo, grade, section, examType, JSON.stringify(answers), currentIndex, isLock, lockReason]
     );
 
-    return res.json({ ok: true });
+    return res.json({ ok: true, status: isLock ? 'Locked' : 'in_progress' });
   } catch (err) {
     console.error('exam/autosave error:', err);
     return res.status(500).json({ error: 'Failed to autosave.' });
@@ -856,11 +868,27 @@ async function buildAggregatedResults(query) {
     [grade, section]
   );
 
+  const attRows = await pool.query(
+    `SELECT student_no, grade, section, exam_type, status
+     FROM exam_attempts
+     WHERE ($1 = '' OR grade = $1)
+       AND ($2 = '' OR UPPER(section) = $2)
+       AND status = 'Locked'`,
+    [grade, section]
+  );
+
   const mapByStudent = new Map();
   for (const r of resRows.rows) {
     const key = `${r.student_no}|${normalizeGrade(r.grade)}|${normalizeSection(r.section)}`;
     if (!mapByStudent.has(key)) mapByStudent.set(key, {});
     mapByStudent.get(key)[r.exam_type] = r;
+  }
+
+  const lockedMapByStudent = new Map();
+  for (const a of attRows.rows) {
+    const key = `${a.student_no}|${normalizeGrade(a.grade)}|${normalizeSection(a.section)}`;
+    if (!lockedMapByStudent.has(key)) lockedMapByStudent.set(key, new Set());
+    lockedMapByStudent.get(key).add(a.exam_type);
   }
 
   const out = [];
@@ -869,6 +897,7 @@ async function buildAggregatedResults(query) {
     const sSection = normalizeSection(s.section);
     const key = `${s.student_no}|${sGrade}|${sSection}`;
     const rec = mapByStudent.get(key) || {};
+    const lockedSet = lockedMapByStudent.get(key) || new Set();
 
     if (search) {
       const hay = `${s.student_no} ${s.student_name}`.toLowerCase();
@@ -879,15 +908,21 @@ async function buildAggregatedResults(query) {
     const midScore = rec.mid ? Number(rec.mid.score) : null;
     const finalScore = rec.final ? Number(rec.final.score) : null;
 
-    const totalScore =
-      (testScore ?? 0) + (midScore ?? 0) + (finalScore ?? 0);
+    const totalScore = (testScore ?? 0) + (midScore ?? 0) + (finalScore ?? 0);
 
-    const lockedExamTypes = ['test', 'mid', 'final'].filter(t => rec[t]?.status === 'Locked');
-    const statuses = [rec.test?.status, rec.mid?.status, rec.final?.status].filter(Boolean);
+    const lockedExamTypes = ['test', 'mid', 'final'].filter(
+      t => rec[t]?.status === 'Locked' || lockedSet.has(t)
+    );
+    const statuses = [
+      rec.test?.status,
+      rec.mid?.status,
+      rec.final?.status,
+      ...(lockedExamTypes.length ? ['Locked'] : [])
+    ].filter(Boolean);
     const hasLocked = lockedExamTypes.length > 0;
     const statusSummary = statuses.length ? [...new Set(statuses)].join(', ') : '-';
 
-    if (examType !== 'all' && !rec[examType]) continue;
+    if (examType !== 'all' && !rec[examType] && !lockedSet.has(examType)) continue;
     if (statusFilter !== 'all' && !statuses.includes(statusFilter)) continue;
 
     out.push({
