@@ -166,12 +166,20 @@ async function initDb() {
       answers JSONB NOT NULL DEFAULT '{}'::jsonb,
       current_index INTEGER NOT NULL DEFAULT 0,
       started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      locked_at TIMESTAMP NULL,
+      paused_seconds INTEGER NOT NULL DEFAULT 0,
       duration_minutes INTEGER NOT NULL DEFAULT 12,
       status TEXT NOT NULL DEFAULT 'in_progress',
       lock_reason TEXT DEFAULT '',
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       UNIQUE (student_no, grade, section, exam_type)
     );
+  `);
+
+  await pool.query(`
+    ALTER TABLE exam_attempts
+    ADD COLUMN IF NOT EXISTS locked_at TIMESTAMP NULL,
+    ADD COLUMN IF NOT EXISTS paused_seconds INTEGER NOT NULL DEFAULT 0;
   `);
 }
 
@@ -279,9 +287,14 @@ app.post('/api/exam/start', async (req, res) => {
     if (attemptRes.rows.length) {
       const att = attemptRes.rows[0];
       const qIds = Array.isArray(att.question_ids) ? att.question_ids : [];
-      const elapsedSec = Math.floor((Date.now() - new Date(att.started_at).getTime()) / 1000);
+      const pausedSec = Number(att.paused_seconds) || 0;
+      const activeLockSec = att.locked_at
+        ? Math.max(0, Math.floor((Date.now() - new Date(att.locked_at).getTime()) / 1000))
+        : 0;
+      const rawElapsedSec = Math.floor((Date.now() - new Date(att.started_at).getTime()) / 1000);
+      const effectiveElapsedSec = Math.max(0, rawElapsedSec - pausedSec - activeLockSec);
       const totalSec = (Number(att.duration_minutes) || 12) * 60;
-      const remainingSeconds = Math.max(0, totalSec - elapsedSec);
+      const remainingSeconds = Math.max(0, totalSec - effectiveElapsedSec);
 
       let orderedQuestions = [];
       if (qIds.length) {
@@ -334,13 +347,15 @@ app.post('/api/exam/start', async (req, res) => {
 
     const qIds = qRes.rows.map(q => q.id);
     await pool.query(
-      `INSERT INTO exam_attempts (student_no, grade, section, exam_type, question_ids, answers, current_index, started_at, duration_minutes, status, lock_reason, updated_at)
-       VALUES ($1, $2, $3, $4, $5::jsonb, '{}'::jsonb, 0, CURRENT_TIMESTAMP, $6, 'in_progress', '', CURRENT_TIMESTAMP)
+      `INSERT INTO exam_attempts (student_no, grade, section, exam_type, question_ids, answers, current_index, started_at, locked_at, paused_seconds, duration_minutes, status, lock_reason, updated_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, '{}'::jsonb, 0, CURRENT_TIMESTAMP, NULL, 0, $6, 'in_progress', '', CURRENT_TIMESTAMP)
        ON CONFLICT (student_no, grade, section, exam_type) DO UPDATE SET
          question_ids = EXCLUDED.question_ids,
          answers = '{}'::jsonb,
          current_index = 0,
          started_at = CURRENT_TIMESTAMP,
+         locked_at = NULL,
+         paused_seconds = 0,
          duration_minutes = EXCLUDED.duration_minutes,
          status = 'in_progress',
          lock_reason = '',
@@ -396,6 +411,10 @@ app.post('/api/exam/autosave', async (req, res) => {
            current_index = $6,
            status = CASE WHEN $7 THEN 'Locked' ELSE status END,
            lock_reason = CASE WHEN $7 THEN $8 ELSE lock_reason END,
+           locked_at = CASE
+             WHEN $7 AND status <> 'Locked' THEN CURRENT_TIMESTAMP
+             ELSE locked_at
+           END,
            updated_at = CURRENT_TIMESTAMP
        WHERE student_no = $1
          AND grade = $2
@@ -531,7 +550,7 @@ app.post('/api/exam/submit', async (req, res) => {
 // Admin Endpoints (Protected by Basic Auth)
 // ==========================================
 
-// Unlock = resume from saved answers & remaining time
+// Unlock = resume from saved answers & paused/remaining time
 // Reset = clear answers & question_ids, reset timer, restart fresh exam
 app.post('/api/admin/unlock-attempt', async (req, res) => {
   try {
@@ -561,6 +580,8 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
                answers = '{}'::jsonb,
                current_index = 0,
                started_at = CURRENT_TIMESTAMP,
+               locked_at = NULL,
+               paused_seconds = 0,
                status = 'in_progress',
                lock_reason = '',
                updated_at = CURRENT_TIMESTAMP
@@ -570,7 +591,15 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
       } else {
         await pool.query(
           `UPDATE exam_attempts
-           SET status = 'in_progress', lock_reason = '', updated_at = CURRENT_TIMESTAMP
+           SET paused_seconds = COALESCE(paused_seconds, 0) +
+             CASE
+               WHEN locked_at IS NOT NULL THEN GREATEST(0, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - locked_at))::int)
+               ELSE 0
+             END,
+               locked_at = NULL,
+               status = 'in_progress',
+               lock_reason = '',
+               updated_at = CURRENT_TIMESTAMP
            WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4`,
           [studentNo, grade, section, examType]
         );
@@ -589,6 +618,8 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
                answers = '{}'::jsonb,
                current_index = 0,
                started_at = CURRENT_TIMESTAMP,
+               locked_at = NULL,
+               paused_seconds = 0,
                status = 'in_progress',
                lock_reason = '',
                updated_at = CURRENT_TIMESTAMP
@@ -598,7 +629,15 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
       } else {
         await pool.query(
           `UPDATE exam_attempts
-           SET status = 'in_progress', lock_reason = '', updated_at = CURRENT_TIMESTAMP
+           SET paused_seconds = COALESCE(paused_seconds, 0) +
+             CASE
+               WHEN locked_at IS NOT NULL THEN GREATEST(0, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - locked_at))::int)
+               ELSE 0
+             END,
+               locked_at = NULL,
+               status = 'in_progress',
+               lock_reason = '',
+               updated_at = CURRENT_TIMESTAMP
            WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3`,
           [studentNo, grade, section]
         );
@@ -992,3 +1031,4 @@ initDb()
     console.error('Failed to initialize database:', err);
     process.exit(1);
   });
+  
