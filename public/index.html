@@ -343,7 +343,7 @@
       <div>
         <strong id="examTitle">Exam</strong><br />
         <span id="progressText">Question 1 / 1</span>
-        <span class="save-pill" id="saveStatus">Saved</span>
+        <span class="save-pill" id="saveStatus">Draft (local)</span>
       </div>
       <div class="timer" id="timerBox">00:00</div>
     </div>
@@ -369,7 +369,6 @@
     let currentIndex = 0;
     let remainingSeconds = 0;
     let timerInterval = null;
-    let autosaveInterval = null;
     let examActive = false;
     let submitted = false;
     let studentClasses = [];
@@ -430,21 +429,26 @@
       } catch (_) {}
     }
 
-    async function flushAutosaveToServer() {
-      if (!examActive || submitted || !student) return;
+    // Autosave ONLY on interruption, power/network loss, or lock
+    async function flushAutosaveToServer(meta = {}) {
+      if (!student) return;
+      const trigger = meta.trigger || 'interruption';
       const payload = {
         student_no: student.student_no,
         grade: student.grade,
         section: student.section,
         exam_type: examType,
         answers,
-        current_index: currentIndex
+        current_index: currentIndex,
+        trigger,
+        lock_reason: meta.lock_reason || ''
       };
 
+      try {
+        localStorage.setItem('exam_pending_autosave', JSON.stringify(payload));
+      } catch (_) {}
+
       if (!navigator.onLine) {
-        try {
-          localStorage.setItem('exam_pending_autosave', JSON.stringify(payload));
-        } catch (_) {}
         setSaveStatus('Offline (saved locally)');
         return;
       }
@@ -457,15 +461,12 @@
         });
         if (res.ok) {
           try { localStorage.removeItem('exam_pending_autosave'); } catch (_) {}
-          setSaveStatus('Autosaved');
+          setSaveStatus(`Autosaved (${trigger})`);
         } else {
-          setSaveStatus('Local backup');
+          setSaveStatus('Pending sync');
         }
       } catch (_) {
-        try {
-          localStorage.setItem('exam_pending_autosave', JSON.stringify(payload));
-        } catch (_) {}
-        setSaveStatus('Offline (saved locally)');
+        setSaveStatus('Connection lost (saved locally)');
       }
     }
 
@@ -555,7 +556,6 @@
       examActive = false;
       submitted = false;
       clearInterval(timerInterval);
-      clearInterval(autosaveInterval);
 
       showAuthGate('');
     }
@@ -689,7 +689,7 @@
         `${student.student_name} (NO: ${student.student_no}, Grade ${student.grade}) — ${examType.toUpperCase()}${resumeNote}`;
       document.getElementById('loginBox').style.display = 'none';
       document.getElementById('examBox').style.display = 'block';
-      setSaveStatus(data.resumed ? 'Resumed & saved' : 'Fresh attempt');
+      setSaveStatus(data.resumed ? 'Resumed' : 'Draft (local)');
 
       if (document.documentElement.requestFullscreen) {
         document.documentElement.requestFullscreen().catch(() => {});
@@ -702,9 +702,6 @@
           ? data.remaining_seconds
           : Math.max(1, Math.round(Number(data.duration_minutes || 12) * 60));
       startTimerFromSeconds(initialSeconds);
-
-      clearInterval(autosaveInterval);
-      autosaveInterval = setInterval(flushAutosaveToServer, 20000);
     }
 
     function renderCurrentQuestion() {
@@ -729,7 +726,7 @@
     function selectAnswer(qId, val) {
       answers[qId] = val;
       saveDraftLocal();
-      flushAutosaveToServer();
+      setSaveStatus('Draft (local)');
     }
 
     function prevQuestion() {
@@ -737,7 +734,6 @@
         currentIndex--;
         saveDraftLocal();
         renderCurrentQuestion();
-        flushAutosaveToServer();
       }
     }
 
@@ -746,25 +742,54 @@
         currentIndex++;
         saveDraftLocal();
         renderCurrentQuestion();
-        flushAutosaveToServer();
       }
     }
 
     function lockExam(reason) {
       if (!examActive || submitted) return;
       if (Date.now() < fullscreenGraceUntil) return;
-      submitExam('Locked', reason);
+
+      examActive = false;
+      clearInterval(timerInterval);
+      saveDraftLocal();
+      flushAutosaveToServer({ trigger: 'locked', lock_reason: reason });
+
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+
+      document.getElementById('examBox').style.display = 'none';
+      const doneBox = document.getElementById('doneBox');
+      doneBox.style.display = 'block';
+      doneBox.innerHTML = `
+        <h2 style="color:#b91c1c;">Exam Locked (Autosaved)</h2>
+        <p>${reason}</p>
+        <p>Your answers and progress are saved. Ask your teacher/admin to click <strong>Unlock</strong> so you can resume from where you stopped.</p>
+        <button type="button" class="primary" onclick="returnToLoginNow()">Back to Authentication</button>
+      `;
     }
 
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) lockExam('Tab switched or window minimized.');
+      if (document.hidden && examActive && !submitted) {
+        lockExam('Tab switched or window minimized.');
+      }
     });
-    window.addEventListener('blur', () => lockExam('Window lost focus.'));
+
     document.addEventListener('fullscreenchange', () => {
-      if (!document.fullscreenElement) lockExam('Exited fullscreen mode.');
+      if (!document.fullscreenElement && examActive && !submitted) {
+        lockExam('Exited fullscreen mode.');
+      }
     });
+
+    window.addEventListener('offline', () => {
+      if (!examActive || submitted || !student) return;
+      saveDraftLocal();
+      flushAutosaveToServer({ trigger: 'power_or_network_loss' });
+    });
+
     window.addEventListener('online', () => {
-      flushAutosaveToServer();
+      if (!student) return;
+      flushAutosaveToServer({ trigger: 'reconnected_sync' });
     });
 
     async function submitExam(status, reason = '') {
@@ -772,7 +797,6 @@
       submitted = true;
       examActive = false;
       clearInterval(timerInterval);
-      clearInterval(autosaveInterval);
 
       if (document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
