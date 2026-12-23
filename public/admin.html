@@ -121,6 +121,7 @@
     table { border-collapse: collapse; width: 100%; margin-top: 10px; font-size: 14px; background: #fff; }
     th, td { border: 1px solid var(--border); padding: 9px 10px; text-align: left; }
     th { background: #f8fafc; font-weight: 700; }
+    code { font-family: Consolas, monospace; font-size: 13px; background: #f1f5f9; padding: 2px 6px; border-radius: 5px; }
     .locked { color: var(--danger); font-weight: 700; }
     .ok { color: var(--success); font-weight: 700; }
   </style>
@@ -231,6 +232,7 @@
       <table>
         <thead>
           <tr>
+            <th>Password</th>
             <th>NO</th>
             <th>Student Name</th>
             <th>Test</th>
@@ -242,7 +244,7 @@
           </tr>
         </thead>
         <tbody id="resultsBody">
-          <tr><td colspan="8">No results found.</td></tr>
+          <tr><td colspan="9">No results found.</td></tr>
         </tbody>
       </table>
     </div>
@@ -484,7 +486,7 @@
         document.getElementById('metaGrade').innerText = 'Grade: -';
         document.getElementById('metaSection').innerText = 'Section: -';
         document.getElementById('resCount').innerText = 'Students: 0';
-        document.getElementById('resultsBody').innerHTML = '<tr><td colspan="8">No results found.</td></tr>';
+        document.getElementById('resultsBody').innerHTML = '<tr><td colspan="9">No results found.</td></tr>';
       } catch (e) {
         setMsg('stMsg', `Failed to clear: ${e.message}`, true);
       }
@@ -615,7 +617,7 @@
       document.getElementById('resCount').innerText = `Students: ${rows.length}`;
       const tbody = document.getElementById('resultsBody');
       if (!rows.length) {
-        tbody.innerHTML = '<tr><td colspan="8">No results found.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9">No results found.</td></tr>';
         return;
       }
       tbody.innerHTML = rows.map(row => {
@@ -628,6 +630,7 @@
 
         return `
           <tr>
+            <td><code>${row.student_password || '-'}</code></td>
             <td>${row.student_no}</td>
             <td>${row.student_name}</td>
             <td>${fmtScore(row.test_score)}</td>
