@@ -318,6 +318,10 @@
     <h2>Enter full information to start exam</h2>
     <form id="loginForm" autocomplete="off" onsubmit="event.preventDefault(); startExam();">
       <div class="field">
+        <label for="spwd">Password</label>
+        <input id="spwd" name="student_password_field" type="password" autocomplete="off" placeholder="e.g. 117782" required />
+      </div>
+      <div class="field">
         <label for="sno">Student Number / NO</label>
         <input id="sno" name="sno_field" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. 1" required />
       </div>
@@ -535,6 +539,7 @@
     function resetLoginForm() {
       const form = document.getElementById('loginForm');
       if (form) form.reset();
+      document.getElementById('spwd').value = '';
       document.getElementById('sno').value = '';
       document.getElementById('err').innerText = '';
 
@@ -637,7 +642,10 @@
     async function startExam() {
       document.getElementById('err').innerText = '';
       examType = sessionStorage.getItem('exam_auth_type') || examType || 'test';
+      const password = document.getElementById('spwd').value.trim();
       const payload = {
+        password,
+        student_password: password,
         student_no: document.getElementById('sno').value.trim(),
         grade: document.getElementById('grade').value.trim(),
         section: document.getElementById('section').value.trim(),
@@ -651,7 +659,7 @@
       });
       const data = await res.json();
       if (!res.ok) {
-        if (res.status === 401) {
+        if (res.status === 401 && /pin|session|auth/i.test(data.error || '')) {
           showAuthGate(data.error || 'Session expired. Please re-enter Exam PIN.');
           return;
         }
