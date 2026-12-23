@@ -49,6 +49,10 @@ function verifyExamToken(req, examType) {
   return rec.examType === examType;
 }
 
+function generateStudentPassword() {
+  return crypto.randomBytes(3).toString('hex').toUpperCase();
+}
+
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_URL && process.env.DATABASE_URL.includes('localhost')
@@ -127,18 +131,15 @@ async function initDb() {
       grade TEXT NOT NULL,
       section TEXT NOT NULL,
       academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}',
+      student_password TEXT NOT NULL DEFAULT '',
       UNIQUE (student_no, grade, section, academic_year)
     );
   `);
 
   await pool.query(`
     ALTER TABLE students
-    ADD COLUMN IF NOT EXISTS academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}';
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS idx_students_grade_section_year
-    ON students (grade, section, academic_year);
+    ADD COLUMN IF NOT EXISTS academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}',
+    ADD COLUMN IF NOT EXISTS student_password TEXT NOT NULL DEFAULT '';
   `);
 
   await pool.query(`
@@ -186,11 +187,6 @@ async function initDb() {
   `);
 
   await pool.query(`
-    CREATE INDEX IF NOT EXISTS idx_questions_grade_type
-    ON questions (grade, exam_type);
-  `);
-
-  await pool.query(`
     CREATE TABLE IF NOT EXISTS results (
       id SERIAL PRIMARY KEY,
       student_no TEXT NOT NULL,
@@ -211,11 +207,6 @@ async function initDb() {
     ALTER TABLE results
     ADD COLUMN IF NOT EXISTS total_questions INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}';
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS idx_results_grade_section_exam_year
-    ON results (grade, section, exam_type, academic_year);
   `);
 
   await pool.query(`
@@ -245,11 +236,6 @@ async function initDb() {
     ADD COLUMN IF NOT EXISTS locked_at TIMESTAMP NULL,
     ADD COLUMN IF NOT EXISTS paused_seconds INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}';
-  `);
-
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS idx_attempts_grade_section_exam_year
-    ON exam_attempts (grade, section, exam_type, academic_year);
   `);
 }
 
@@ -306,13 +292,14 @@ app.post('/api/auth/verify', async (req, res) => {
 app.post('/api/exam/start', async (req, res) => {
   try {
     const studentNo = String(req.body.student_no ?? req.body.no ?? '').trim();
+    const password = String(req.body.password ?? req.body.student_password ?? '').trim();
     const grade = normalizeGrade(req.body.grade);
     const section = normalizeSection(req.body.section);
     const academicYear = normalizeAcademicYear(req.body.academic_year);
     const examType = String(req.body.exam_type || 'test').toLowerCase();
 
-    if (!studentNo || !grade || !section) {
-      return res.status(400).json({ error: 'Student NO, Grade, and Section are required.' });
+    if (!studentNo || !password || !grade || !section) {
+      return res.status(400).json({ error: 'Password, Student NO, Grade, and Section are required.' });
     }
     if (!VALID_EXAM_TYPES.has(examType)) {
       return res.status(400).json({ error: 'Invalid exam type.' });
@@ -322,7 +309,7 @@ app.post('/api/exam/start', async (req, res) => {
     }
 
     const stRes = await pool.query(
-      `SELECT student_no, student_name, sex, grade, section, academic_year
+      `SELECT student_no, student_name, sex, grade, section, academic_year, student_password
        FROM students
        WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4`,
       [studentNo, grade, section, academicYear]
@@ -331,6 +318,10 @@ app.post('/api/exam/start', async (req, res) => {
       return res.status(404).json({ error: 'Student not found in marklist for this Grade, Section, and Academic Year.' });
     }
     const student = stRes.rows[0];
+    if (String(student.student_password || '').trim() !== password) {
+      return res.status(401).json({ error: 'Invalid student password.' });
+    }
+
     const studentGrade = normalizeGrade(student.grade);
     const studentSection = normalizeSection(student.section);
 
@@ -836,6 +827,7 @@ app.get('/api/admin/classes', async (req, res) => {
 app.post('/api/admin/students-bulk', async (req, res) => {
   try {
     const academicYear = normalizeAcademicYear(req.body.academic_year);
+    const mode = String(req.body.mode || 'insert').toLowerCase();
     const list = Array.isArray(req.body.students) ? req.body.students : [];
     let inserted = 0;
 
@@ -846,20 +838,58 @@ app.post('/api/admin/students-bulk', async (req, res) => {
       const grade = normalizeGrade(s.grade);
       const section = normalizeSection(s.section);
       const rowYear = normalizeAcademicYear(s.academic_year ?? academicYear);
+      const providedPwd = String(s.student_password ?? s.password ?? '').trim();
+
       if (!student_no || !student_name || !grade || !section) continue;
 
-      await pool.query(
-        `INSERT INTO students (student_no, student_name, sex, grade, section, academic_year)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (student_no, grade, section, academic_year) DO UPDATE SET
-           student_name = EXCLUDED.student_name,
-           sex = EXCLUDED.sex`,
-        [student_no, student_name, sex, grade, section, rowYear]
-      );
+      if (mode === 'update') {
+        const existing = await pool.query(
+          `SELECT student_password
+           FROM students
+           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4`,
+          [student_no, grade, section, rowYear]
+        );
+        const finalPwd =
+          providedPwd ||
+          existing.rows[0]?.student_password ||
+          generateStudentPassword();
+
+        await pool.query(
+          `INSERT INTO students (student_no, student_name, sex, grade, section, academic_year, student_password)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (student_no, grade, section, academic_year) DO UPDATE SET
+             student_name = EXCLUDED.student_name,
+             sex = EXCLUDED.sex,
+             student_password = EXCLUDED.student_password`,
+          [student_no, student_name, sex, grade, section, rowYear, finalPwd]
+        );
+
+        await pool.query(
+          `UPDATE results
+           SET student_name = $1
+           WHERE student_no = $2 AND grade = $3 AND UPPER(section) = $4 AND academic_year = $5`,
+          [student_name, student_no, grade, section, rowYear]
+        );
+      } else {
+        const finalPwd = providedPwd || generateStudentPassword();
+        await pool.query(
+          `INSERT INTO students (student_no, student_name, sex, grade, section, academic_year, student_password)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (student_no, grade, section, academic_year) DO UPDATE SET
+             student_name = EXCLUDED.student_name,
+             sex = EXCLUDED.sex,
+             student_password = CASE
+               WHEN EXCLUDED.student_password <> '' THEN EXCLUDED.student_password
+               ELSE students.student_password
+             END`,
+          [student_no, student_name, sex, grade, section, rowYear, finalPwd]
+        );
+      }
+
       inserted += 1;
     }
 
-    return res.json({ inserted, academic_year: academicYear });
+    return res.json({ inserted, mode, academic_year: academicYear });
   } catch (err) {
     console.error('students-bulk error:', err);
     return res.status(500).json({ error: 'Failed to import students.' });
@@ -928,12 +958,12 @@ app.post('/api/admin/questions-bulk', async (req, res) => {
 
     const cleaned = questions
       .map(q => ({
-        question_text: String(q.question_text ?? '').trim(),
-        option_a: String(q.option_a ?? '').trim(),
-        option_b: String(q.option_b ?? '').trim(),
-        option_c: String(q.option_c ?? '').trim(),
-        option_d: String(q.option_d ?? '').trim(),
-        correct_answer: String(q.correct_answer ?? '').trim().toUpperCase(),
+        question_text: String(q.question_text ?? q.Question ?? q.question ?? '').trim(),
+        option_a: String(q.option_a ?? q.A ?? q.a ?? '').trim(),
+        option_b: String(q.option_b ?? q.B ?? q.b ?? '').trim(),
+        option_c: String(q.option_c ?? q.C ?? q.c ?? '').trim(),
+        option_d: String(q.option_d ?? q.D ?? q.d ?? '').trim(),
+        correct_answer: String(q.correct_answer ?? q.Answer ?? q.answer ?? '').trim().toUpperCase(),
         grade: normalizeGrade(q.grade ?? grade) || grade
       }))
       .filter(q => q.question_text && q.option_a && q.option_b && q.correct_answer);
@@ -1036,7 +1066,7 @@ async function buildAggregatedResults(query) {
   const search = String(query.search || '').trim().toLowerCase();
 
   const stRows = await pool.query(
-    `SELECT student_no, student_name, grade, section, academic_year
+    `SELECT student_no, student_name, student_password, grade, section, academic_year
      FROM students
      WHERE ($1 = '' OR grade = $1)
        AND ($2 = '' OR UPPER(section) = $2)
@@ -1115,6 +1145,7 @@ async function buildAggregatedResults(query) {
 
     out.push({
       student_no: s.student_no,
+      student_password: s.student_password || '',
       student_name: s.student_name,
       grade: sGrade,
       section: sSection,
@@ -1146,6 +1177,7 @@ app.get('/api/admin/export-excel', async (req, res) => {
   try {
     const rows = await buildAggregatedResults(req.query);
     const sheetData = rows.map(r => ({
+      Password: r.student_password,
       NO: r.student_no,
       'Student Name': r.student_name,
       Grade: r.grade,
