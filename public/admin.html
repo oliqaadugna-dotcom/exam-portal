@@ -135,11 +135,15 @@
   </div>
 
   <div class="card">
-    <div class="card-header"><h3>1. Upload Student List (Marklist.xlsx)</h3></div>
+    <div class="card-header">
+      <h3>1. Upload Student List (Marklist.xlsx)</h3>
+      <span class="badge">Cols: Password | NO | Student Name | Sex</span>
+    </div>
     <div class="upload-box">
       <input type="file" id="studentFile" accept=".xlsx,.xls" />
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button type="button" class="primary" onclick="uploadStudents()">Upload Students</button>
+        <button type="button" class="primary" onclick="uploadStudents('insert')">Upload Students</button>
+        <button type="button" onclick="uploadStudents('update')" style="border-color:#93c5fd; color:#1e3a5f;">Update Marklist</button>
         <button type="button" onclick="clearStudents()" style="color:#b91c1c; border-color:#fca5a5;">Clear All</button>
       </div>
     </div>
@@ -403,7 +407,7 @@
       return { grade: sheetName, section: '1' };
     }
 
-    function uploadStudents() {
+    function uploadStudents(mode = 'insert') {
       const file = document.getElementById('studentFile').files[0];
       if (!file) return setMsg('stMsg', 'Please choose a student list file (.xlsx).', true);
 
@@ -419,14 +423,16 @@
             const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1 });
             const parsedMeta = parseSheetName(sheetName);
             for (const row of rawRows) {
-              if (!row || row.length < 2) continue;
-              const noVal = String(row[0] ?? '').trim();
-              const nameVal = String(row[1] ?? '').trim();
+              if (!row || row.length < 3) continue;
+              const pwdVal = String(row[0] ?? '').trim();
+              const noVal = String(row[1] ?? '').trim();
+              const nameVal = String(row[2] ?? '').trim();
               if (!/^\d+$/.test(noVal) || !nameVal) continue;
               students.push({
+                student_password: pwdVal,
                 student_no: noVal,
                 student_name: nameVal,
-                sex: String(row[2] ?? '').trim(),
+                sex: String(row[3] ?? '').trim(),
                 grade: parsedMeta.grade,
                 section: parsedMeta.section
               });
@@ -437,12 +443,17 @@
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ students })
+            body: JSON.stringify({ students, mode })
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || 'Upload failed');
 
-          setMsg('stMsg', `${data.inserted} students imported.`);
+          setMsg(
+            'stMsg',
+            mode === 'update'
+              ? `${data.inserted} student records updated (results kept).`
+              : `${data.inserted} students imported.`
+          );
           await loadStudentSummary();
           await loadClasses();
           await loadResults();
