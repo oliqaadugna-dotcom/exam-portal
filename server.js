@@ -121,6 +121,24 @@ function normalizeAcademicYear(val) {
   return s || DEFAULT_ACADEMIC_YEAR;
 }
 
+function computeRemainingSeconds(att) {
+  const totalSec = (Number(att.duration_minutes) || 12) * 60;
+  if (
+    att.status === 'Locked' &&
+    att.remaining_seconds !== null &&
+    att.remaining_seconds !== undefined
+  ) {
+    return Math.max(0, Number(att.remaining_seconds));
+  }
+  const pausedSec = Number(att.paused_seconds) || 0;
+  const activeLockSec = att.locked_at
+    ? Math.max(0, Math.floor((Date.now() - new Date(att.locked_at).getTime()) / 1000))
+    : 0;
+  const rawElapsedSec = Math.floor((Date.now() - new Date(att.started_at).getTime()) / 1000);
+  const effectiveElapsedSec = Math.max(0, rawElapsedSec - pausedSec - activeLockSec);
+  return Math.max(0, totalSec - effectiveElapsedSec);
+}
+
 async function initDb() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS students (
@@ -223,6 +241,7 @@ async function initDb() {
       started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       locked_at TIMESTAMP NULL,
       paused_seconds INTEGER NOT NULL DEFAULT 0,
+      remaining_seconds INTEGER NULL,
       duration_minutes INTEGER NOT NULL DEFAULT 12,
       status TEXT NOT NULL DEFAULT 'in_progress',
       lock_reason TEXT DEFAULT '',
@@ -235,25 +254,14 @@ async function initDb() {
     ALTER TABLE exam_attempts
     ADD COLUMN IF NOT EXISTS locked_at TIMESTAMP NULL,
     ADD COLUMN IF NOT EXISTS paused_seconds INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS remaining_seconds INTEGER NULL,
     ADD COLUMN IF NOT EXISTS academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}';
   `);
 
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS idx_questions_exam_grade
-      ON questions (exam_type, grade);
-  `);
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS idx_results_lookup
-      ON results (academic_year, grade, section, exam_type);
-  `);
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS idx_attempts_lookup
-      ON exam_attempts (academic_year, grade, section, exam_type, status);
-  `);
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS idx_students_lookup
-      ON students (academic_year, grade, section);
-  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_questions_exam_grade ON questions (exam_type, grade);`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_results_lookup ON results (academic_year, grade, section, exam_type);`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_attempts_lookup ON exam_attempts (academic_year, grade, section, exam_type, status);`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_students_lookup ON students (academic_year, grade, section);`);
 }
 
 // ==========================================
@@ -342,10 +350,7 @@ app.post('/api/exam/start', async (req, res) => {
     const studentGrade = normalizeGrade(student.grade);
     const studentSection = normalizeSection(student.section);
 
-    const settingsRes = await pool.query(
-      `SELECT * FROM exam_settings WHERE exam_type = $1`,
-      [examType]
-    );
+    const settingsRes = await pool.query(`SELECT * FROM exam_settings WHERE exam_type = $1`, [examType]);
     const settings = settingsRes.rows[0];
     if (!settings || Number(settings.is_exam_active) !== 1) {
       return res.status(403).json({ error: `${examType.toUpperCase()} exam is currently inactive.` });
@@ -358,27 +363,29 @@ app.post('/api/exam/start', async (req, res) => {
     );
     if (existingRes.rows.length) {
       return res.status(409).json({
-        error: `You have already completed ${examType.toUpperCase()} (${existingRes.rows[0].status}). If locked by mistake, ask your teacher to unlock it.`
+        error: `You have already completed ${examType.toUpperCase()} (${existingRes.rows[0].status}).`
       });
     }
 
     const attemptRes = await pool.query(
       `SELECT * FROM exam_attempts
-       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4 AND academic_year = $5 AND status = 'in_progress'`,
+       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND exam_type = $4 AND academic_year = $5
+         AND status IN ('in_progress', 'Locked')`,
       [student.student_no, studentGrade, studentSection, examType, academicYear]
     );
 
     if (attemptRes.rows.length) {
       const att = attemptRes.rows[0];
+
+      if (att.status === 'Locked') {
+        return res.status(423).json({
+          locked: true,
+          error: 'Your exam is currently LOCKED. Your timer and answers are saved; ask your teacher to unlock it.'
+        });
+      }
+
       const qIds = Array.isArray(att.question_ids) ? att.question_ids : [];
-      const pausedSec = Number(att.paused_seconds) || 0;
-      const activeLockSec = att.locked_at
-        ? Math.max(0, Math.floor((Date.now() - new Date(att.locked_at).getTime()) / 1000))
-        : 0;
-      const rawElapsedSec = Math.floor((Date.now() - new Date(att.started_at).getTime()) / 1000);
-      const effectiveElapsedSec = Math.max(0, rawElapsedSec - pausedSec - activeLockSec);
-      const totalSec = (Number(att.duration_minutes) || 12) * 60;
-      const remainingSeconds = Math.max(0, totalSec - effectiveElapsedSec);
+      const remainingSeconds = computeRemainingSeconds(att);
 
       let orderedQuestions = [];
       if (qIds.length) {
@@ -432,8 +439,8 @@ app.post('/api/exam/start', async (req, res) => {
 
     const qIds = qRes.rows.map(q => q.id);
     await pool.query(
-      `INSERT INTO exam_attempts (student_no, grade, section, academic_year, exam_type, question_ids, answers, current_index, started_at, locked_at, paused_seconds, duration_minutes, status, lock_reason, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, '{}'::jsonb, 0, CURRENT_TIMESTAMP, NULL, 0, $7, 'in_progress', '', CURRENT_TIMESTAMP)
+      `INSERT INTO exam_attempts (student_no, grade, section, academic_year, exam_type, question_ids, answers, current_index, started_at, locked_at, paused_seconds, remaining_seconds, duration_minutes, status, lock_reason, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, '{}'::jsonb, 0, CURRENT_TIMESTAMP, NULL, 0, $7, $8, 'in_progress', '', CURRENT_TIMESTAMP)
        ON CONFLICT (student_no, grade, section, exam_type, academic_year) DO UPDATE SET
          question_ids = EXCLUDED.question_ids,
          answers = '{}'::jsonb,
@@ -441,11 +448,12 @@ app.post('/api/exam/start', async (req, res) => {
          started_at = CURRENT_TIMESTAMP,
          locked_at = NULL,
          paused_seconds = 0,
+         remaining_seconds = EXCLUDED.remaining_seconds,
          duration_minutes = EXCLUDED.duration_minutes,
          status = 'in_progress',
          lock_reason = '',
          updated_at = CURRENT_TIMESTAMP`,
-      [student.student_no, studentGrade, studentSection, academicYear, examType, JSON.stringify(qIds), durationMins]
+      [student.student_no, studentGrade, studentSection, academicYear, examType, JSON.stringify(qIds), durationMins * 60, durationMins]
     );
 
     return res.json({
@@ -482,6 +490,9 @@ app.post('/api/exam/autosave', async (req, res) => {
     const currentIndex = Math.max(0, Number(req.body.current_index) || 0);
     const trigger = String(req.body.trigger || 'interruption');
     const lockReason = String(req.body.lock_reason || '').trim();
+    const remSec = Number.isFinite(Number(req.body.remaining_seconds))
+      ? Math.max(0, Math.floor(Number(req.body.remaining_seconds)))
+      : null;
 
     if (!studentNo || !grade || !section || !VALID_EXAM_TYPES.has(examType)) {
       return res.status(400).json({ error: 'Invalid autosave payload.' });
@@ -496,10 +507,11 @@ app.post('/api/exam/autosave', async (req, res) => {
       `UPDATE exam_attempts
        SET answers = $6::jsonb,
            current_index = $7,
+           remaining_seconds = COALESCE($10, remaining_seconds),
            status = CASE WHEN $8 THEN 'Locked' ELSE status END,
            lock_reason = CASE WHEN $8 THEN $9 ELSE lock_reason END,
            locked_at = CASE
-             WHEN $8 AND status <> 'Locked' THEN CURRENT_TIMESTAMP
+             WHEN $8 AND locked_at IS NULL THEN CURRENT_TIMESTAMP
              ELSE locked_at
            END,
            updated_at = CURRENT_TIMESTAMP
@@ -509,7 +521,7 @@ app.post('/api/exam/autosave', async (req, res) => {
          AND academic_year = $4
          AND exam_type = $5
          AND (status = 'in_progress' OR $8)`,
-      [studentNo, grade, section, academicYear, examType, JSON.stringify(answers), currentIndex, isLock, lockReason]
+      [studentNo, grade, section, academicYear, examType, JSON.stringify(answers), currentIndex, isLock, lockReason, remSec]
     );
 
     if (isLock) {
@@ -539,9 +551,7 @@ app.post('/api/exam/submit', async (req, res) => {
     const section = normalizeSection(req.body.section);
     const academicYear = normalizeAcademicYear(req.body.academic_year);
     const examType = String(req.body.exam_type || 'test').toLowerCase();
-    const status = ['Submitted', 'Auto-Submitted', 'Locked'].includes(req.body.status)
-      ? req.body.status
-      : 'Submitted';
+    const requestedStatus = String(req.body.status || 'Submitted');
     const lockReason = String(req.body.lock_reason || '').trim();
     const answers = req.body.answers && typeof req.body.answers === 'object' ? req.body.answers : {};
 
@@ -550,6 +560,11 @@ app.post('/api/exam/submit', async (req, res) => {
     }
     if (!verifyExamToken(req, examType)) {
       return res.status(401).json({ error: 'Unauthorized submission. Please authenticate with Exam PIN.' });
+    }
+
+    // Rule: Locked exams must NEVER be submitted as results/Auto-Submitted
+    if (requestedStatus === 'Locked') {
+      return res.status(400).json({ error: 'Locked exams cannot be submitted. Use autosave lock instead.' });
     }
 
     const stRes = await pool.query(
@@ -564,6 +579,26 @@ app.post('/api/exam/submit', async (req, res) => {
     const student = stRes.rows[0];
     const studentGrade = normalizeGrade(student.grade);
     const studentSection = normalizeSection(student.section);
+
+    const attRes = await pool.query(
+      `SELECT * FROM exam_attempts
+       WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4 AND exam_type = $5`,
+      [student.student_no, studentGrade, studentSection, academicYear, examType]
+    );
+    const att = attRes.rows[0];
+    if (att && att.status === 'Locked') {
+      return res.status(423).json({
+        error: 'Exam is currently LOCKED. Unlock is required before submission.'
+      });
+    }
+
+    let status = requestedStatus === 'Auto-Submitted' ? 'Auto-Submitted' : 'Submitted';
+    if (status === 'Auto-Submitted' && att) {
+      const remSec = computeRemainingSeconds(att);
+      if (remSec > 0) {
+        status = 'Submitted';
+      }
+    }
 
     const existingRes = await pool.query(
       `SELECT score, total_questions, status FROM results
@@ -617,7 +652,7 @@ app.post('/api/exam/submit', async (req, res) => {
     }
 
     const totalQuestions = Number(req.body.total_questions) || questionIds.length || 0;
-    const score = status === 'Locked' ? 0 : correctCount * pointsPerQ;
+    const score = correctCount * pointsPerQ;
 
     await pool.query(
       `INSERT INTO results (student_no, student_name, grade, section, academic_year, exam_type, score, total_questions, status)
@@ -627,7 +662,7 @@ app.post('/api/exam/submit', async (req, res) => {
 
     await pool.query(
       `UPDATE exam_attempts
-       SET answers = $6::jsonb, status = $7, lock_reason = $8, updated_at = CURRENT_TIMESTAMP
+       SET answers = $6::jsonb, remaining_seconds = 0, status = $7, lock_reason = $8, updated_at = CURRENT_TIMESTAMP
        WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4 AND exam_type = $5`,
       [student.student_no, studentGrade, studentSection, academicYear, examType, JSON.stringify(answers), status, lockReason]
     );
@@ -694,6 +729,7 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
                started_at = CURRENT_TIMESTAMP,
                locked_at = NULL,
                paused_seconds = 0,
+               remaining_seconds = duration_minutes * 60,
                status = 'in_progress',
                lock_reason = '',
                updated_at = CURRENT_TIMESTAMP
@@ -708,6 +744,12 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
                WHEN locked_at IS NOT NULL THEN GREATEST(0, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - locked_at))::int)
                ELSE 0
              END,
+               started_at = CASE
+                 WHEN remaining_seconds IS NOT NULL THEN
+                   CURRENT_TIMESTAMP - make_interval(secs => GREATEST(0, (duration_minutes * 60) - remaining_seconds))
+                 ELSE started_at
+               END,
+               remaining_seconds = NULL,
                locked_at = NULL,
                status = 'in_progress',
                lock_reason = '',
@@ -732,6 +774,7 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
                started_at = CURRENT_TIMESTAMP,
                locked_at = NULL,
                paused_seconds = 0,
+               remaining_seconds = duration_minutes * 60,
                status = 'in_progress',
                lock_reason = '',
                updated_at = CURRENT_TIMESTAMP
@@ -746,6 +789,12 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
                WHEN locked_at IS NOT NULL THEN GREATEST(0, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - locked_at))::int)
                ELSE 0
              END,
+               started_at = CASE
+                 WHEN remaining_seconds IS NOT NULL THEN
+                   CURRENT_TIMESTAMP - make_interval(secs => GREATEST(0, (duration_minutes * 60) - remaining_seconds))
+                 ELSE started_at
+               END,
+               remaining_seconds = NULL,
                locked_at = NULL,
                status = 'in_progress',
                lock_reason = '',
@@ -994,7 +1043,6 @@ app.post('/api/admin/questions-bulk', async (req, res) => {
 
     await client.query('BEGIN');
 
-    // Replace previous questions for this exam_type & grade(s) (including 'all')
     const delRes = await client.query(
       `DELETE FROM questions
        WHERE exam_type = $1
@@ -1159,7 +1207,6 @@ async function buildAggregatedResults(query) {
     const testScore = rec.test ? Number(rec.test.score) : null;
     const midScore = rec.mid ? Number(rec.mid.score) : null;
     const finalScore = rec.final ? Number(rec.final.score) : null;
-
     const totalScore = (testScore ?? 0) + (midScore ?? 0) + (finalScore ?? 0);
 
     const lockedExamTypes = ['test', 'mid', 'final'].filter(
@@ -1328,41 +1375,13 @@ app.get('/api/admin/export-excel', async (req, res) => {
 
     const { conditions, analysis } = computeConditionalAnalysis(rows, req.query);
     const analysisSheetData = [
-      {
-        Category: 'Total',
-        M: analysis.total.M, F: analysis.total.F, T: analysis.total.T,
-        Condition: `Max ${conditions.max_score} (${conditions.score_source})`
-      },
-      {
-        Category: `<= ${conditions.low_max}`,
-        M: analysis.low.M, F: analysis.low.F, T: analysis.low.T,
-        Condition: `pct <= ${conditions.low_max}`
-      },
-      {
-        Category: `B/N ${conditions.mid_min} and < ${conditions.mid_max}`,
-        M: analysis.mid.M, F: analysis.mid.F, T: analysis.mid.T,
-        Condition: `${conditions.mid_min} <= pct < ${conditions.mid_max}`
-      },
-      {
-        Category: `>= ${conditions.high_min}`,
-        M: analysis.high.M, F: analysis.high.F, T: analysis.high.T,
-        Condition: `pct >= ${conditions.high_min}`
-      },
-      {
-        Category: 'Drop Out (DO)',
-        M: analysis.dropOut.M, F: analysis.dropOut.F, T: analysis.dropOut.T,
-        Condition: 'Status DO'
-      },
-      {
-        Category: 'Incomplete (I)',
-        M: analysis.incomplete.M, F: analysis.incomplete.F, T: analysis.incomplete.T,
-        Condition: 'Status I'
-      },
-      {
-        Category: 'Ungraded',
-        M: analysis.ungraded.M, F: analysis.ungraded.F, T: analysis.ungraded.T,
-        Condition: 'No score yet'
-      }
+      { Category: 'Total', M: analysis.total.M, F: analysis.total.F, T: analysis.total.T, Condition: `Max ${conditions.max_score} (${conditions.score_source})` },
+      { Category: `<= ${conditions.low_max}`, M: analysis.low.M, F: analysis.low.F, T: analysis.low.T, Condition: `pct <= ${conditions.low_max}` },
+      { Category: `B/N ${conditions.mid_min} and < ${conditions.mid_max}`, M: analysis.mid.M, F: analysis.mid.F, T: analysis.mid.T, Condition: `${conditions.mid_min} <= pct < ${conditions.mid_max}` },
+      { Category: `>= ${conditions.high_min}`, M: analysis.high.M, F: analysis.high.F, T: analysis.high.T, Condition: `pct >= ${conditions.high_min}` },
+      { Category: 'Drop Out (DO)', M: analysis.dropOut.M, F: analysis.dropOut.F, T: analysis.dropOut.T, Condition: 'Status DO' },
+      { Category: 'Incomplete (I)', M: analysis.incomplete.M, F: analysis.incomplete.F, T: analysis.incomplete.T, Condition: 'Status I' },
+      { Category: 'Ungraded', M: analysis.ungraded.M, F: analysis.ungraded.F, T: analysis.ungraded.T, Condition: 'No score yet' }
     ];
     const wsAnalysis = XLSX.utils.json_to_sheet(analysisSheetData);
     XLSX.utils.book_append_sheet(wb, wsAnalysis, 'Analysis');
