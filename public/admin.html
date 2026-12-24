@@ -59,6 +59,7 @@
       color: var(--muted);
     }
     h2 { margin: 0; font-size: 24px; font-weight: 700; color: var(--navy); }
+    h4 { margin: 0 0 10px; font-size: 15px; color: var(--navy); }
     .card {
       background: var(--card);
       backdrop-filter: blur(8px);
@@ -124,6 +125,9 @@
     code { font-family: Consolas, monospace; font-size: 13px; background: #f1f5f9; padding: 2px 6px; border-radius: 5px; }
     .locked { color: var(--danger); font-weight: 700; }
     .ok { color: var(--success); font-weight: 700; }
+    .q-bank-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+    .q-bank-bar > * { flex: 1 1 160px; }
+    .q-bank-bar button { flex: 0 0 auto; }
   </style>
 </head>
 <body>
@@ -177,8 +181,9 @@
     </div>
     <button type="button" class="primary" onclick="saveSettings()">Save Exam Settings</button>
     <p id="sMsg" class="msg"></p>
+
     <hr class="divider" />
-    <h4>Upload Questions Excel (.xlsx)</h4>
+    <h4>Upload Questions Excel (.xlsx) — Replaces Previous Questions for Selected Exam &amp; Grade</h4>
     <div class="field" style="max-width:240px; margin-bottom:12px;">
       <label for="qGrade">Target Grade for Questions</label>
       <select id="qGrade">
@@ -191,9 +196,37 @@
     </div>
     <div class="upload-box">
       <input type="file" id="excelFile" accept=".xlsx,.xls" />
-      <button type="button" onclick="uploadQuestions()">Upload Questions</button>
+      <button type="button" onclick="uploadQuestions()">Upload &amp; Replace Questions</button>
     </div>
     <p id="uMsg" class="msg"></p>
+
+    <div class="q-bank-bar">
+      <select id="qBankGrade" onchange="loadQuestionBank()">
+        <option value="all">All Grades</option>
+        <option value="9">Grade 9</option>
+        <option value="10">Grade 10</option>
+        <option value="11">Grade 11</option>
+        <option value="12">Grade 12</option>
+      </select>
+      <input id="qBankSearch" placeholder="Search uploaded questions..." oninput="loadQuestionBank()" />
+      <button type="button" onclick="loadQuestionBank()">View Question Bank</button>
+    </div>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Grade</th>
+            <th>Question</th>
+            <th>Answer</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="qBankBody">
+          <tr><td colspan="5">Click "View Question Bank" to inspect active questions.</td></tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 
   <div class="card">
@@ -262,6 +295,19 @@
       el.classList.toggle('err', isError);
     }
 
+    function escapeHtml(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function escapeAttr(val) {
+      return String(val ?? '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    }
+
     function setLiveBadge(isConnected, label) {
       const badge = document.getElementById('liveStatusBadge');
       if (!badge) return;
@@ -271,7 +317,9 @@
 
     function syncQuestionGradeOptions(grades) {
       const qGradeSel = document.getElementById('qGrade');
+      const qBankSel = document.getElementById('qBankGrade');
       const currentVal = qGradeSel.value;
+      const currentBankVal = qBankSel.value;
       const defaults = ['9', '10', '11', '12'];
       const merged = [...new Set([...grades.map(String), ...defaults])].sort((a, b) => Number(a) - Number(b));
 
@@ -283,6 +331,13 @@
         qGradeSel.value = currentVal;
       } else if (grades.length) {
         qGradeSel.value = String(grades[0]);
+      }
+
+      qBankSel.innerHTML =
+        '<option value="all">All Grades</option>' +
+        merged.map(g => `<option value="${g}">Grade ${g}</option>`).join('');
+      if (currentBankVal && (currentBankVal === 'all' || merged.includes(String(currentBankVal)))) {
+        qBankSel.value = currentBankVal;
       }
     }
 
@@ -357,6 +412,7 @@
       setMsg('sMsg', '');
       setMsg('uMsg', '');
       loadExamType();
+      loadQuestionBank();
     }
 
     function loadExamType() {
@@ -502,7 +558,7 @@
         }
         document.getElementById('stSummary').innerHTML =
           '<table><tr><th>Grade</th><th>Section</th><th>Count</th></tr>' +
-          d.rows.map(x => `<tr><td>${x.grade}</td><td>${x.section}</td><td>${x.cnt}</td></tr>`).join('') +
+          d.rows.map(x => `<tr><td>${escapeHtml(x.grade)}</td><td>${escapeHtml(x.section)}</td><td>${escapeHtml(x.cnt)}</td></tr>`).join('') +
           '</table>';
       } catch (_) {}
     }
@@ -514,6 +570,11 @@
 
       if (!grade) return setMsg('uMsg', 'Please select a Grade before uploading questions.', true);
       if (!file) return setMsg('uMsg', 'Please choose a questions file (.xlsx).', true);
+
+      const ok = confirm(
+        `Replace existing ${exam_type.toUpperCase()} questions for Grade ${grade} with this file?`
+      );
+      if (!ok) return;
 
       const reader = new FileReader();
       reader.onload = async (e) => {
@@ -532,12 +593,61 @@
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || 'Upload failed');
 
-          setMsg('uMsg', `${data.inserted} questions imported for Grade ${data.grade} (${String(data.exam_type || exam_type).toUpperCase()}).`);
+          setMsg(
+            'uMsg',
+            `Replaced ${data.replaced ?? 0} old questions; ${data.inserted} new questions imported for Grade ${data.grade} (${String(data.exam_type || exam_type).toUpperCase()}).`
+          );
+          document.getElementById('qBankGrade').value = String(data.grade);
+          await loadQuestionBank();
         } catch (err) {
           setMsg('uMsg', `Upload failed: ${err.message}`, true);
         }
       };
       reader.readAsArrayBuffer(file);
+    }
+
+    async function loadQuestionBank() {
+      const examType = document.getElementById('examType').value;
+      const grade = document.getElementById('qBankGrade').value;
+      const search = document.getElementById('qBankSearch').value.trim();
+      const params = new URLSearchParams({ exam_type: examType, grade, search });
+
+      const tbody = document.getElementById('qBankBody');
+      try {
+        const r = await fetch('/api/admin/questions?' + params.toString(), { credentials: 'same-origin' });
+        if (!r.ok) throw new Error('Failed to load questions');
+        const d = await r.json();
+        const rows = d.questions || [];
+        if (!rows.length) {
+          tbody.innerHTML = '<tr><td colspan="5">No questions found for this filter.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = rows.map(q => `
+          <tr>
+            <td>${escapeHtml(q.id)}</td>
+            <td>${escapeHtml(q.grade)}</td>
+            <td>${escapeHtml(q.question_text)}</td>
+            <td><strong>${escapeHtml(q.correct_answer)}</strong></td>
+            <td><button type="button" class="unlock-reset-btn" onclick="deleteQuestion(${Number(q.id)})">Delete</button></td>
+          </tr>
+        `).join('');
+      } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="5" class="err">${escapeHtml(e.message)}</td></tr>`;
+      }
+    }
+
+    async function deleteQuestion(id) {
+      if (!confirm(`Delete question #${id}?`)) return;
+      try {
+        const r = await fetch(`/api/admin/questions/${id}`, {
+          method: 'DELETE',
+          credentials: 'same-origin'
+        });
+        if (!r.ok) throw new Error('Delete failed');
+        await loadQuestionBank();
+      } catch (e) {
+        setMsg('uMsg', `Failed to delete question: ${e.message}`, true);
+      }
     }
 
     function getFilterParams() {
@@ -557,10 +667,6 @@
     function fmtScore(score) {
       if (score === null || score === undefined) return '-';
       return `${score}`;
-    }
-
-    function escapeAttr(val) {
-      return String(val ?? '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
     }
 
     async function unlockStudent(studentNo, grade, section, resetTimer = false) {
@@ -630,14 +736,14 @@
 
         return `
           <tr>
-            <td><code>${row.student_password || '-'}</code></td>
-            <td>${row.student_no}</td>
-            <td>${row.student_name}</td>
-            <td>${fmtScore(row.test_score)}</td>
-            <td>${fmtScore(row.mid_score)}</td>
-            <td>${fmtScore(row.final_score)}</td>
-            <td><strong>${row.total_score}</strong></td>
-            <td class="${row.has_locked ? 'locked' : 'ok'}">${row.status_summary || '-'}</td>
+            <td><code>${escapeHtml(row.student_password || '-')}</code></td>
+            <td>${escapeHtml(row.student_no)}</td>
+            <td>${escapeHtml(row.student_name)}</td>
+            <td>${escapeHtml(fmtScore(row.test_score))}</td>
+            <td>${escapeHtml(fmtScore(row.mid_score))}</td>
+            <td>${escapeHtml(fmtScore(row.final_score))}</td>
+            <td><strong>${escapeHtml(row.total_score)}</strong></td>
+            <td class="${row.has_locked ? 'locked' : 'ok'}">${escapeHtml(row.status_summary || '-')}</td>
             <td>${actionHtml}</td>
           </tr>
         `;
