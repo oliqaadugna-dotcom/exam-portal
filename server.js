@@ -698,6 +698,70 @@ app.post('/api/exam/submit', async (req, res) => {
 // Admin Endpoints (Protected by Basic Auth)
 // ==========================================
 
+async function unlockAttemptQuery(whereSql, paramsBase, resetTimer) {
+  if (resetTimer) {
+    await pool.query(
+      `UPDATE exam_attempts
+       SET question_ids = '[]'::jsonb,
+           answers = '{}'::jsonb,
+           current_index = 0,
+           started_at = CURRENT_TIMESTAMP,
+           locked_at = NULL,
+           paused_seconds = 0,
+           remaining_seconds = duration_minutes * 60,
+           status = 'in_progress',
+           lock_reason = '',
+           updated_at = CURRENT_TIMESTAMP
+       WHERE ${whereSql}`,
+      paramsBase
+    );
+    return;
+  }
+
+  const curRes = await pool.query(
+    `SELECT duration_minutes, started_at, locked_at, paused_seconds, remaining_seconds, status
+     FROM exam_attempts
+     WHERE ${whereSql}
+     LIMIT 1`,
+    paramsBase
+  );
+  const cur = curRes.rows[0];
+
+  let lockedRem = null;
+  if (cur) {
+    if (cur.remaining_seconds !== null && cur.remaining_seconds !== undefined) {
+      lockedRem = Math.max(0, Number(cur.remaining_seconds));
+    } else {
+      lockedRem = computeRemainingSeconds(cur);
+    }
+  }
+
+  const totalSec = ((cur && Number(cur.duration_minutes)) || 12) * 60;
+  const safeRem = lockedRem !== null ? Math.min(totalSec, Math.max(0, lockedRem)) : null;
+  const nextIdx = paramsBase.length + 1;
+
+  await pool.query(
+    `UPDATE exam_attempts
+     SET paused_seconds = COALESCE(paused_seconds, 0) +
+       CASE
+         WHEN locked_at IS NOT NULL THEN GREATEST(0, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - locked_at))::int)
+         ELSE 0
+       END,
+         started_at = CASE
+           WHEN $${nextIdx}::int IS NOT NULL THEN
+             CURRENT_TIMESTAMP - (INTERVAL '1 second' * GREATEST(0, (duration_minutes * 60) - $${nextIdx}::int))
+           ELSE started_at
+         END,
+         remaining_seconds = $${nextIdx}::int,
+         locked_at = NULL,
+         status = 'in_progress',
+         lock_reason = '',
+         updated_at = CURRENT_TIMESTAMP
+     WHERE ${whereSql}`,
+    [...paramsBase, safeRem]
+  );
+}
+
 app.post('/api/admin/unlock-attempt', async (req, res) => {
   try {
     const studentNo = String(req.body.student_no ?? '').trim();
@@ -720,44 +784,11 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
         [studentNo, grade, section, academicYear, examType]
       );
 
-      if (resetTimer) {
-        await pool.query(
-          `UPDATE exam_attempts
-           SET question_ids = '[]'::jsonb,
-               answers = '{}'::jsonb,
-               current_index = 0,
-               started_at = CURRENT_TIMESTAMP,
-               locked_at = NULL,
-               paused_seconds = 0,
-               remaining_seconds = duration_minutes * 60,
-               status = 'in_progress',
-               lock_reason = '',
-               updated_at = CURRENT_TIMESTAMP
-           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4 AND exam_type = $5`,
-          [studentNo, grade, section, academicYear, examType]
-        );
-      } else {
-        await pool.query(
-          `UPDATE exam_attempts
-           SET paused_seconds = COALESCE(paused_seconds, 0) +
-             CASE
-               WHEN locked_at IS NOT NULL THEN GREATEST(0, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - locked_at))::int)
-               ELSE 0
-             END,
-               started_at = CASE
-                 WHEN remaining_seconds IS NOT NULL THEN
-                   CURRENT_TIMESTAMP - make_interval(secs => GREATEST(0, (duration_minutes * 60) - remaining_seconds))
-                 ELSE started_at
-               END,
-               remaining_seconds = NULL,
-               locked_at = NULL,
-               status = 'in_progress',
-               lock_reason = '',
-               updated_at = CURRENT_TIMESTAMP
-           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4 AND exam_type = $5`,
-          [studentNo, grade, section, academicYear, examType]
-        );
-      }
+      await unlockAttemptQuery(
+        `student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4 AND exam_type = $5`,
+        [studentNo, grade, section, academicYear, examType],
+        resetTimer
+      );
     } else {
       await pool.query(
         `DELETE FROM results
@@ -765,44 +796,11 @@ app.post('/api/admin/unlock-attempt', async (req, res) => {
         [studentNo, grade, section, academicYear]
       );
 
-      if (resetTimer) {
-        await pool.query(
-          `UPDATE exam_attempts
-           SET question_ids = '[]'::jsonb,
-               answers = '{}'::jsonb,
-               current_index = 0,
-               started_at = CURRENT_TIMESTAMP,
-               locked_at = NULL,
-               paused_seconds = 0,
-               remaining_seconds = duration_minutes * 60,
-               status = 'in_progress',
-               lock_reason = '',
-               updated_at = CURRENT_TIMESTAMP
-           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4`,
-          [studentNo, grade, section, academicYear]
-        );
-      } else {
-        await pool.query(
-          `UPDATE exam_attempts
-           SET paused_seconds = COALESCE(paused_seconds, 0) +
-             CASE
-               WHEN locked_at IS NOT NULL THEN GREATEST(0, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - locked_at))::int)
-               ELSE 0
-             END,
-               started_at = CASE
-                 WHEN remaining_seconds IS NOT NULL THEN
-                   CURRENT_TIMESTAMP - make_interval(secs => GREATEST(0, (duration_minutes * 60) - remaining_seconds))
-                 ELSE started_at
-               END,
-               remaining_seconds = NULL,
-               locked_at = NULL,
-               status = 'in_progress',
-               lock_reason = '',
-               updated_at = CURRENT_TIMESTAMP
-           WHERE student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4`,
-          [studentNo, grade, section, academicYear]
-        );
-      }
+      await unlockAttemptQuery(
+        `student_no = $1 AND grade = $2 AND UPPER(section) = $3 AND academic_year = $4`,
+        [studentNo, grade, section, academicYear],
+        resetTimer
+      );
     }
 
     broadcastAdminEvent({
