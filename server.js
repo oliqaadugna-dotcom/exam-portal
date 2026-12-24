@@ -237,6 +237,23 @@ async function initDb() {
     ADD COLUMN IF NOT EXISTS paused_seconds INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}';
   `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_questions_exam_grade
+      ON questions (exam_type, grade);
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_results_lookup
+      ON results (academic_year, grade, section, exam_type);
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_attempts_lookup
+      ON exam_attempts (academic_year, grade, section, exam_type, status);
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_students_lookup
+      ON students (academic_year, grade, section);
+  `);
 }
 
 // ==========================================
@@ -1083,7 +1100,7 @@ async function buildAggregatedResults(query) {
   const search = String(query.search || '').trim().toLowerCase();
 
   const stRows = await pool.query(
-    `SELECT student_no, student_name, student_password, grade, section, academic_year
+    `SELECT student_no, student_name, student_password, sex, grade, section, academic_year
      FROM students
      WHERE ($1 = '' OR grade = $1)
        AND ($2 = '' OR UPPER(section) = $2)
@@ -1164,6 +1181,7 @@ async function buildAggregatedResults(query) {
       student_no: s.student_no,
       student_password: s.student_password || '',
       student_name: s.student_name,
+      sex: String(s.sex || '').trim(),
       grade: sGrade,
       section: sSection,
       academic_year: sYear,
@@ -1180,6 +1198,91 @@ async function buildAggregatedResults(query) {
   return out;
 }
 
+function computeConditionalAnalysis(rows, opts = {}) {
+  const maxScore = Math.max(1, Number(opts.max_score) || 100);
+  const lowMax = Number.isFinite(Number(opts.low_max)) ? Number(opts.low_max) : 49;
+  const midMin = Number.isFinite(Number(opts.mid_min)) ? Number(opts.mid_min) : 50;
+  const midMax = Number.isFinite(Number(opts.mid_max)) ? Number(opts.mid_max) : 75;
+  const highMin = Number.isFinite(Number(opts.high_min)) ? Number(opts.high_min) : 75;
+  const scoreSource = String(opts.score_source || 'auto').toLowerCase();
+  const examType = String(opts.exam_type || 'all').toLowerCase();
+
+  const bucket = () => ({ M: 0, F: 0, T: 0 });
+  const analysis = {
+    total: bucket(),
+    low: bucket(),
+    mid: bucket(),
+    high: bucket(),
+    dropOut: bucket(),
+    incomplete: bucket(),
+    ungraded: bucket()
+  };
+
+  for (const r of rows) {
+    const sex = String(r.sex || '').trim().toUpperCase();
+    const isM = sex === 'M' || sex === 'MALE';
+    const isF = sex === 'F' || sex === 'FEMALE';
+    const add = (b) => {
+      b.T += 1;
+      if (isM) b.M += 1;
+      if (isF) b.F += 1;
+    };
+
+    add(analysis.total);
+
+    const statusUpper = String(r.status_summary || '').toUpperCase();
+    const tokens = statusUpper.split(/[^A-Z]+/).filter(Boolean);
+    if (tokens.includes('DO') || statusUpper.includes('DROP')) {
+      add(analysis.dropOut);
+      continue;
+    }
+    if (tokens.includes('I') || statusUpper.includes('INCOMPLETE')) {
+      add(analysis.incomplete);
+      continue;
+    }
+
+    let rawScore = null;
+    if (scoreSource === 'test') rawScore = r.test_score;
+    else if (scoreSource === 'mid') rawScore = r.mid_score;
+    else if (scoreSource === 'final') rawScore = r.final_score;
+    else if (scoreSource === 'total') rawScore = r.total_score;
+    else {
+      if (examType === 'test') rawScore = r.test_score;
+      else if (examType === 'mid') rawScore = r.mid_score;
+      else if (examType === 'final') rawScore = r.final_score;
+      else {
+        const present = [r.test_score, r.mid_score, r.final_score]
+          .filter(v => v !== null && v !== undefined);
+        if (present.length) {
+          rawScore = present.reduce((a, b) => a + Number(b), 0) / present.length;
+        }
+      }
+    }
+
+    if (rawScore === null || rawScore === undefined || Number.isNaN(Number(rawScore))) {
+      add(analysis.ungraded);
+      continue;
+    }
+
+    const pct = (Number(rawScore) / maxScore) * 100;
+    if (pct <= lowMax) add(analysis.low);
+    else if (pct >= midMin && pct < midMax) add(analysis.mid);
+    if (pct >= highMin) add(analysis.high);
+  }
+
+  return {
+    conditions: {
+      max_score: maxScore,
+      low_max: lowMax,
+      mid_min: midMin,
+      mid_max: midMax,
+      high_min: highMin,
+      score_source: scoreSource
+    },
+    analysis
+  };
+}
+
 app.get('/api/admin/results', async (req, res) => {
   try {
     const rows = await buildAggregatedResults(req.query);
@@ -1190,6 +1293,17 @@ app.get('/api/admin/results', async (req, res) => {
   }
 });
 
+app.get('/api/admin/result-analysis', async (req, res) => {
+  try {
+    const rows = await buildAggregatedResults(req.query);
+    const result = computeConditionalAnalysis(rows, req.query);
+    return res.json({ count: rows.length, ...result });
+  } catch (err) {
+    console.error('result-analysis error:', err);
+    return res.status(500).json({ error: 'Failed to compute conditional analysis.' });
+  }
+});
+
 app.get('/api/admin/export-excel', async (req, res) => {
   try {
     const rows = await buildAggregatedResults(req.query);
@@ -1197,6 +1311,7 @@ app.get('/api/admin/export-excel', async (req, res) => {
       Password: r.student_password,
       NO: r.student_no,
       'Student Name': r.student_name,
+      Sex: r.sex,
       Grade: r.grade,
       Section: r.section,
       'Academic Year': r.academic_year,
@@ -1210,6 +1325,48 @@ app.get('/api/admin/export-excel', async (req, res) => {
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.json_to_sheet(sheetData);
     XLSX.utils.book_append_sheet(wb, ws, 'Results');
+
+    const { conditions, analysis } = computeConditionalAnalysis(rows, req.query);
+    const analysisSheetData = [
+      {
+        Category: 'Total',
+        M: analysis.total.M, F: analysis.total.F, T: analysis.total.T,
+        Condition: `Max ${conditions.max_score} (${conditions.score_source})`
+      },
+      {
+        Category: `<= ${conditions.low_max}`,
+        M: analysis.low.M, F: analysis.low.F, T: analysis.low.T,
+        Condition: `pct <= ${conditions.low_max}`
+      },
+      {
+        Category: `B/N ${conditions.mid_min} and < ${conditions.mid_max}`,
+        M: analysis.mid.M, F: analysis.mid.F, T: analysis.mid.T,
+        Condition: `${conditions.mid_min} <= pct < ${conditions.mid_max}`
+      },
+      {
+        Category: `>= ${conditions.high_min}`,
+        M: analysis.high.M, F: analysis.high.F, T: analysis.high.T,
+        Condition: `pct >= ${conditions.high_min}`
+      },
+      {
+        Category: 'Drop Out (DO)',
+        M: analysis.dropOut.M, F: analysis.dropOut.F, T: analysis.dropOut.T,
+        Condition: 'Status DO'
+      },
+      {
+        Category: 'Incomplete (I)',
+        M: analysis.incomplete.M, F: analysis.incomplete.F, T: analysis.incomplete.T,
+        Condition: 'Status I'
+      },
+      {
+        Category: 'Ungraded',
+        M: analysis.ungraded.M, F: analysis.ungraded.F, T: analysis.ungraded.T,
+        Condition: 'No score yet'
+      }
+    ];
+    const wsAnalysis = XLSX.utils.json_to_sheet(analysisSheetData);
+    XLSX.utils.book_append_sheet(wb, wsAnalysis, 'Analysis');
+
     const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
