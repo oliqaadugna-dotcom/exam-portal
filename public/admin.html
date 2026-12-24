@@ -35,11 +35,18 @@
       background-size: auto, auto, 22px 22px, 100% 100%;
       background-attachment: fixed;
     }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+    }
     .brand-header {
       display: flex;
       align-items: center;
       gap: 14px;
-      margin-bottom: 18px;
     }
     .school-logo {
       width: auto;
@@ -130,14 +137,91 @@
     .q-bank-bar > * { flex: 1 1 160px; }
     .q-bank-bar button { flex: 0 0 auto; }
     .note-box { margin-top: 10px; font-size: 12px; color: var(--muted); font-weight: 600; }
+
+    /* Settings Drawer */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      backdrop-filter: blur(3px);
+      display: none;
+      justify-content: flex-end;
+      z-index: 1000;
+    }
+    .drawer-backdrop.open { display: flex; }
+    .drawer-panel {
+      width: min(760px, 100vw);
+      height: 100vh;
+      overflow-y: auto;
+      background: #ffffff;
+      border-left: 1px solid var(--border);
+      padding: 24px;
+      box-shadow: -18px 0 40px rgba(15, 23, 42, 0.18);
+    }
+    .drawer-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 18px;
+      position: sticky;
+      top: -24px;
+      background: #ffffff;
+      padding-top: 6px;
+      z-index: 2;
+    }
+    .drawer-head h3 { margin: 0; font-size: 19px; color: var(--navy); }
+
+    /* About & Contact Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.48);
+      backdrop-filter: blur(3px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      z-index: 1100;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      width: min(560px, 100%);
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+      box-shadow: 0 22px 50px rgba(15, 23, 42, 0.24);
+    }
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 14px;
+    }
+    .modal-head h3 { margin: 0; font-size: 19px; color: var(--navy); }
+    .info-list { margin: 0; padding-left: 18px; line-height: 1.7; color: var(--text); }
   </style>
 </head>
 <body>
-  <div class="brand-header">
-    <img src="/school-logo.png" alt="Keraniyo Medhanialem General Secondary School Logo" class="school-logo" />
-    <div>
-      <h2>Admin Dashboard</h2>
-      <p class="school-sub">Keraniyo Medhanialem General Secondary School</p>
+  <div class="topbar">
+    <div class="brand-header">
+      <img src="/school-logo.png" alt="Keraniyo Medhanialem General Secondary School Logo" class="school-logo" />
+      <div>
+        <h2>Admin Dashboard</h2>
+        <p class="school-sub">Keraniyo Medhanialem General Secondary School</p>
+      </div>
+    </div>
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <span class="badge" id="activeExamSummaryBadge">TEST: Inactive</span>
+      <button type="button" onclick="openInfoModal('about')">About</button>
+      <button type="button" onclick="openInfoModal('contact')">Contact</button>
+      <button type="button" class="primary" onclick="openSettingsDrawer()">Settings &amp; Questions</button>
     </div>
   </div>
 
@@ -160,80 +244,7 @@
 
   <div class="card">
     <div class="card-header">
-      <h3>2. Exam Settings &amp; Questions</h3>
-      <div class="exam-tabs" role="tablist">
-        <button type="button" class="exam-tab active" data-type="test" onclick="selectExamType('test')">Test</button>
-        <button type="button" class="exam-tab" data-type="mid" onclick="selectExamType('mid')">Mid Exam</button>
-        <button type="button" class="exam-tab" data-type="final" onclick="selectExamType('final')">Final Exam</button>
-      </div>
-    </div>
-    <input type="hidden" id="examType" value="test" />
-    <div class="status-row">
-      <label class="switch-label">
-        <input type="checkbox" id="active" />
-        <span>Enable this exam for students (Active)</span>
-      </label>
-      <span class="badge" id="activeExamBadge">TEST</span>
-    </div>
-    <div class="grid-4">
-      <div class="field"><label for="qCount">Number of Questions</label><input type="number" id="qCount" value="10" min="1" /></div>
-      <div class="field"><label for="points">Points per Question</label><input type="number" id="points" value="1" step="0.5" min="0.5" /></div>
-      <div class="field"><label for="duration">Duration (Minutes)</label><input type="number" id="duration" value="12" min="1" /></div>
-      <div class="field"><label for="examPin">Exam PIN (Auth Gate)</label><input type="text" id="examPin" value="1234" maxlength="32" placeholder="e.g. LAB11-7" /></div>
-    </div>
-    <button type="button" class="primary" onclick="saveSettings()">Save Exam Settings</button>
-    <p id="sMsg" class="msg"></p>
-
-    <hr class="divider" />
-    <h4>Upload Questions Excel (.xlsx) — Replaces Previous Questions for Selected Exam &amp; Grade</h4>
-    <div class="field" style="max-width:240px; margin-bottom:12px;">
-      <label for="qGrade">Target Grade for Questions</label>
-      <select id="qGrade">
-        <option value="">-- Select Grade --</option>
-        <option value="9">Grade 9</option>
-        <option value="10">Grade 10</option>
-        <option value="11">Grade 11</option>
-        <option value="12">Grade 12</option>
-      </select>
-    </div>
-    <div class="upload-box">
-      <input type="file" id="excelFile" accept=".xlsx,.xls" />
-      <button type="button" onclick="uploadQuestions()">Upload &amp; Replace Questions</button>
-    </div>
-    <p id="uMsg" class="msg"></p>
-
-    <div class="q-bank-bar">
-      <select id="qBankGrade" onchange="loadQuestionBank()">
-        <option value="all">All Grades</option>
-        <option value="9">Grade 9</option>
-        <option value="10">Grade 10</option>
-        <option value="11">Grade 11</option>
-        <option value="12">Grade 12</option>
-      </select>
-      <input id="qBankSearch" placeholder="Search uploaded questions..." oninput="loadQuestionBank()" />
-      <button type="button" onclick="loadQuestionBank()">View Question Bank</button>
-    </div>
-    <div style="overflow-x:auto;">
-      <table>
-        <thead>
-          <tr>
-            <th>ID</th>
-            <th>Grade</th>
-            <th>Question</th>
-            <th>Answer</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody id="qBankBody">
-          <tr><td colspan="5">Click "View Question Bank" or upload questions.</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="card-header">
-      <h3>3. Student Results (Test, Mid, Final Columns)</h3>
+      <h3>2. Student Results (Test, Mid, Final Columns)</h3>
       <span class="live-badge offline" id="liveStatusBadge">Live: Connecting...</span>
     </div>
     <div class="filters">
@@ -287,7 +298,7 @@
 
   <div class="card">
     <div class="card-header">
-      <h3>4. Conditional Result Analysis</h3>
+      <h3>3. Conditional Result Analysis</h3>
       <span class="badge" id="analysisConditionBadge">Waiting for condition</span>
     </div>
 
@@ -363,11 +374,170 @@
     </div>
   </div>
 
+  <!-- Settings & Questions Drawer -->
+  <div class="drawer-backdrop" id="settingsDrawer" onclick="onDrawerBackdropClick(event)">
+    <div class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+      <div class="drawer-head">
+        <h3 id="drawerTitle">Exam Settings &amp; Questions</h3>
+        <button type="button" onclick="closeSettingsDrawer()">Close</button>
+      </div>
+
+      <div class="card-header">
+        <div class="exam-tabs" role="tablist">
+          <button type="button" class="exam-tab active" data-type="test" onclick="selectExamType('test')">Test</button>
+          <button type="button" class="exam-tab" data-type="mid" onclick="selectExamType('mid')">Mid Exam</button>
+          <button type="button" class="exam-tab" data-type="final" onclick="selectExamType('final')">Final Exam</button>
+        </div>
+        <span class="badge" id="activeExamBadge">TEST</span>
+      </div>
+
+      <input type="hidden" id="examType" value="test" />
+      <div class="status-row">
+        <label class="switch-label">
+          <input type="checkbox" id="active" />
+          <span>Enable this exam for students (Active)</span>
+        </label>
+      </div>
+
+      <div class="grid-4">
+        <div class="field"><label for="qCount">Number of Questions</label><input type="number" id="qCount" value="10" min="1" /></div>
+        <div class="field"><label for="points">Points per Question</label><input type="number" id="points" value="1" step="0.5" min="0.5" /></div>
+        <div class="field"><label for="duration">Duration (Minutes)</label><input type="number" id="duration" value="12" min="1" /></div>
+        <div class="field"><label for="examPin">Exam PIN (Auth Gate)</label><input type="text" id="examPin" value="1234" maxlength="32" placeholder="e.g. LAB11-7" /></div>
+      </div>
+
+      <button type="button" class="primary" onclick="saveSettings()">Save Exam Settings</button>
+      <p id="sMsg" class="msg"></p>
+
+      <hr class="divider" />
+      <h4>Upload Questions Excel (.xlsx) — Replaces Previous Questions for Selected Exam &amp; Grade</h4>
+      <div class="field" style="max-width:240px; margin-bottom:12px;">
+        <label for="qGrade">Target Grade for Questions</label>
+        <select id="qGrade">
+          <option value="">-- Select Grade --</option>
+          <option value="9">Grade 9</option>
+          <option value="10">Grade 10</option>
+          <option value="11">Grade 11</option>
+          <option value="12">Grade 12</option>
+        </select>
+      </div>
+      <div class="upload-box">
+        <input type="file" id="excelFile" accept=".xlsx,.xls" />
+        <button type="button" onclick="uploadQuestions()">Upload &amp; Replace Questions</button>
+      </div>
+      <p id="uMsg" class="msg"></p>
+
+      <div class="q-bank-bar">
+        <select id="qBankGrade" onchange="loadQuestionBank()">
+          <option value="all">All Grades</option>
+          <option value="9">Grade 9</option>
+          <option value="10">Grade 10</option>
+          <option value="11">Grade 11</option>
+          <option value="12">Grade 12</option>
+        </select>
+        <input id="qBankSearch" placeholder="Search uploaded questions..." oninput="loadQuestionBank()" />
+        <button type="button" onclick="loadQuestionBank()">View Question Bank</button>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Grade</th>
+              <th>Question</th>
+              <th>Answer</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="qBankBody">
+            <tr><td colspan="5">Click "View Question Bank" or upload questions.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- About & Contact Modal -->
+  <div class="modal-backdrop" id="infoModal" onclick="onInfoBackdropClick(event)">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="infoModalTitle">
+      <div class="modal-head">
+        <h3 id="infoModalTitle">About</h3>
+        <button type="button" onclick="closeInfoModal()">Close</button>
+      </div>
+      <div id="infoModalBody"></div>
+    </div>
+  </div>
+
   <script>
     let allSettings = {};
     let allClasses = [];
     let adminEventSource = null;
     let resultsRefreshTimer = null;
+
+    function openSettingsDrawer() {
+      document.getElementById('settingsDrawer').classList.add('open');
+      loadQuestionBank();
+    }
+
+    function closeSettingsDrawer() {
+      document.getElementById('settingsDrawer').classList.remove('open');
+    }
+
+    function onDrawerBackdropClick(event) {
+      if (event.target.id === 'settingsDrawer') {
+        closeSettingsDrawer();
+      }
+    }
+
+    function openInfoModal(tab) {
+      const titleEl = document.getElementById('infoModalTitle');
+      const bodyEl = document.getElementById('infoModalBody');
+
+      if (tab === 'contact') {
+        titleEl.innerText = 'Contact';
+        bodyEl.innerHTML = `
+          <p style="margin-top:0; color:var(--muted);">
+            For exam support, marklist updates, or lab/server issues:
+          </p>
+          <ul class="info-list">
+            <li><strong>School:</strong> Keraniyo Medhanialem General Secondary School</li>
+            <li><strong>Location:</strong> Addis Ababa, Ethiopia</li>
+            <li><strong>Lab / Admin Desk:</strong> Computer Lab Coordinator (use Admin PIN &amp; credentials)</li>
+            <li><strong>Live Monitoring:</strong> Admin Dashboard SSE &amp; Unlock/Reset controls</li>
+          </ul>
+        `;
+      } else {
+        titleEl.innerText = 'About';
+        bodyEl.innerHTML = `
+          <p style="margin-top:0; color:var(--muted);">
+            Web-based student examination and conditional result analysis portal.
+          </p>
+          <ul class="info-list">
+            <li><strong>Exam Types:</strong> Test, Mid Exam, and Final Exam with PIN gate</li>
+            <li><strong>Progress Safety:</strong> Autosave, lock/unlock controls, and remaining-time preservation</li>
+            <li><strong>Question Bank:</strong> Grade-targeted Excel (<code>.xlsx</code>) import and management</li>
+            <li><strong>Analytics:</strong> Gender-split conditional analysis (M / F / T) and Excel export</li>
+          </ul>
+        `;
+      }
+
+      document.getElementById('infoModal').classList.add('open');
+    }
+
+    function closeInfoModal() {
+      document.getElementById('infoModal').classList.remove('open');
+    }
+
+    function onInfoBackdropClick(event) {
+      if (event.target.id === 'infoModal') closeInfoModal();
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeSettingsDrawer();
+        closeInfoModal();
+      }
+    });
 
     function setMsg(id, text, isError = false) {
       const el = document.getElementById(id);
@@ -394,6 +564,16 @@
       if (!badge) return;
       badge.innerText = label;
       badge.classList.toggle('offline', !isConnected);
+    }
+
+    function updateTopSummaryBadge() {
+      const t = document.getElementById('examType').value.toUpperCase();
+      const d = allSettings[t.toLowerCase()];
+      const isActive = d && Number(d.is_exam_active) === 1;
+      const el = document.getElementById('activeExamSummaryBadge');
+      if (el) {
+        el.innerText = `${t}: ${isActive ? 'Active' : 'Inactive'}`;
+      }
     }
 
     function syncQuestionGradeOptions(grades) {
@@ -511,6 +691,7 @@
       document.getElementById('duration').value = d.duration_minutes;
       document.getElementById('examPin').value = d.exam_pin || '1234';
       document.getElementById('activeExamBadge').innerText = t.toUpperCase();
+      updateTopSummaryBadge();
     }
 
     async function saveSettings() {
@@ -534,6 +715,7 @@
         if (!res.ok) throw new Error('Server error');
         allSettings[exam_type] = { ...body };
         document.getElementById('examPin').value = pinVal;
+        updateTopSummaryBadge();
         setMsg('sMsg', `${exam_type.toUpperCase()} settings and PIN saved.`);
       } catch (e) {
         setMsg('sMsg', `Failed to save settings: ${e.message}`, true);
