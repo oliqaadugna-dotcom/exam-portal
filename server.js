@@ -941,6 +941,7 @@ app.post('/api/admin/students-clear', async (req, res) => {
 });
 
 app.post('/api/admin/questions-bulk', async (req, res) => {
+  const client = await pool.connect();
   try {
     const exam_type = String(req.body.exam_type || 'test').toLowerCase();
     const grade = normalizeGrade(req.body.grade);
@@ -972,9 +973,16 @@ app.post('/api/admin/questions-bulk', async (req, res) => {
       return res.status(400).json({ error: 'No valid question rows found.' });
     }
 
-    await pool.query(
-      `DELETE FROM questions WHERE exam_type = $1 AND grade = $2`,
-      [exam_type, grade]
+    const targetGrades = [...new Set([grade, ...cleaned.map(q => q.grade)])];
+
+    await client.query('BEGIN');
+
+    // Replace previous questions for this exam_type & grade(s) (including 'all')
+    const delRes = await client.query(
+      `DELETE FROM questions
+       WHERE exam_type = $1
+         AND (grade = ANY($2::text[]) OR LOWER(grade) = 'all')`,
+      [exam_type, targetGrades]
     );
 
     const insertSql = `
@@ -982,7 +990,7 @@ app.post('/api/admin/questions-bulk', async (req, res) => {
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
     `;
     for (const q of cleaned) {
-      await pool.query(insertSql, [
+      await client.query(insertSql, [
         exam_type,
         q.grade,
         q.question_text,
@@ -994,10 +1002,19 @@ app.post('/api/admin/questions-bulk', async (req, res) => {
       ]);
     }
 
-    return res.json({ inserted: cleaned.length, exam_type, grade });
+    await client.query('COMMIT');
+    return res.json({
+      replaced: delRes.rowCount || 0,
+      inserted: cleaned.length,
+      exam_type,
+      grade
+    });
   } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
     console.error('questions-bulk error:', err);
     return res.status(500).json({ error: 'Failed to import questions.' });
+  } finally {
+    client.release();
   }
 });
 
