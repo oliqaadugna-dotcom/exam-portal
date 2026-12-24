@@ -121,13 +121,15 @@
     .filters button, .filters a { flex: 0 0 auto; text-decoration: none; }
     table { border-collapse: collapse; width: 100%; margin-top: 10px; font-size: 14px; background: #fff; }
     th, td { border: 1px solid var(--border); padding: 9px 10px; text-align: left; }
-    th { background: #f8fafc; font-weight: 700; }
+    th { background: #f8fafc; font-weight: 700; text-align: center; }
+    td:first-child, th:first-child { text-align: left; }
     code { font-family: Consolas, monospace; font-size: 13px; background: #f1f5f9; padding: 2px 6px; border-radius: 5px; }
     .locked { color: var(--danger); font-weight: 700; }
     .ok { color: var(--success); font-weight: 700; }
     .q-bank-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
     .q-bank-bar > * { flex: 1 1 160px; }
     .q-bank-bar button { flex: 0 0 auto; }
+    .note-box { margin-top: 10px; font-size: 12px; color: var(--muted); font-weight: 600; }
   </style>
 </head>
 <body>
@@ -222,9 +224,7 @@
             <th>Action</th>
           </tr>
         </thead>
-        <tbody id="qBankBody">
-          <tr><td colspan="5">Click "View Question Bank" to inspect active questions.</td></tr>
-        </tbody>
+      
       </table>
     </div>
   </div>
@@ -283,6 +283,84 @@
     </div>
   </div>
 
+  <div class="card">
+    <div class="card-header">
+      <h3>4. Conditional Result Analysis</h3>
+      <span class="badge" id="analysisConditionBadge">Waiting for condition</span>
+    </div>
+
+    <div class="grid-4" style="margin-bottom:12px;">
+      <div class="field">
+        <label for="cMaxScore">Total / Max Score (100%)</label>
+        <input type="number" id="cMaxScore" value="100" min="1" step="0.5" />
+      </div>
+      <div class="field">
+        <label for="cLowMax">Low Cutoff (&lt;=)</label>
+        <input type="number" id="cLowMax" value="49" step="0.5" />
+      </div>
+      <div class="field">
+        <label for="cMidMin">Mid Min (&gt;=)</label>
+        <input type="number" id="cMidMin" value="50" step="0.5" />
+      </div>
+      <div class="field">
+        <label for="cHighMin">High Cutoff (&gt;=, Mid &lt;)</label>
+        <input type="number" id="cHighMin" value="75" step="0.5" />
+      </div>
+    </div>
+
+    <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:14px;">
+      <select id="cScoreSource" style="max-width:240px; padding:10px 12px; border:1px solid #cbd5e1; border-radius:9px;">
+        <option value="auto">Source: Filter Exam / Avg</option>
+        <option value="total">Source: Total Column</option>
+        <option value="test">Source: Test</option>
+        <option value="mid">Source: Mid</option>
+        <option value="final">Source: Final</option>
+      </select>
+      <button type="button" class="primary" onclick="runConditionalAnalysis()">Run Analysis</button>
+      <button type="button" onclick="exportAnalysisExcel()">Download Analysis (.xlsx)</button>
+    </div>
+
+    <p id="aMsg" class="msg" style="margin-top:0; margin-bottom:8px;"></p>
+
+    <div id="analysisTableWrap" style="display:none; overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th rowspan="2">Result Analysis</th>
+            <th colspan="3">Total</th>
+            <th colspan="3" id="lblLow">&lt;= 49</th>
+            <th colspan="3" id="lblMid">B/N 50 and &lt; 75</th>
+            <th colspan="3" id="lblHigh">&gt;= 75</th>
+          </tr>
+          <tr>
+            <th>M</th><th>F</th><th>T</th>
+            <th>M</th><th>F</th><th>T</th>
+            <th>M</th><th>F</th><th>T</th>
+            <th>M</th><th>F</th><th>T</th>
+          </tr>
+        </thead>
+        <tbody id="analysisTopBody"></tbody>
+        <thead>
+          <tr>
+            <th rowspan="2">Status</th>
+            <th colspan="3">Drop Out (DO)</th>
+            <th colspan="3">Incomplete (I)</th>
+            <th colspan="3">Ungraded</th>
+            <th colspan="3">Condition Applied</th>
+          </tr>
+          <tr>
+            <th>M</th><th>F</th><th>T</th>
+            <th>M</th><th>F</th><th>T</th>
+            <th>M</th><th>F</th><th>T</th>
+            <th colspan="3" id="lblConditionSummary">-</th>
+          </tr>
+        </thead>
+        <tbody id="analysisBottomBody"></tbody>
+      </table>
+      <p class="note-box">NB: 'DO' (Drop Out) and 'I' (Incomplete) counts reflect status markers in results; score buckets use percentage = (score / max_score) * 100[cite: 1].</p>
+    </div>
+  </div>
+
   <script>
     let allSettings = {};
     let allClasses = [];
@@ -291,6 +369,7 @@
 
     function setMsg(id, text, isError = false) {
       const el = document.getElementById(id);
+      if (!el) return;
       el.innerText = text;
       el.classList.toggle('err', isError);
     }
@@ -662,6 +741,75 @@
 
     function exportFilteredExcel() {
       window.location.href = '/api/admin/export-excel?' + getFilterParams().toString();
+    }
+
+    function getAnalysisParams() {
+      const maxScore = Number(document.getElementById('cMaxScore').value) || 100;
+      const lowMax = Number(document.getElementById('cLowMax').value);
+      const midMin = Number(document.getElementById('cMidMin').value);
+      const highMin = Number(document.getElementById('cHighMin').value);
+      const scoreSource = document.getElementById('cScoreSource').value;
+
+      const params = getFilterParams();
+      params.set('max_score', String(maxScore));
+      params.set('low_max', String(lowMax));
+      params.set('mid_min', String(midMin));
+      params.set('mid_max', String(highMin));
+      params.set('high_min', String(highMin));
+      params.set('score_source', scoreSource);
+      return { params, maxScore, lowMax, midMin, highMin, scoreSource };
+    }
+
+    function exportAnalysisExcel() {
+      const { params } = getAnalysisParams();
+      window.location.href = '/api/admin/export-excel?' + params.toString();
+    }
+
+    async function runConditionalAnalysis() {
+      const { params, maxScore, lowMax, midMin, highMin, scoreSource } = getAnalysisParams();
+      if (Number.isNaN(lowMax) || Number.isNaN(midMin) || Number.isNaN(highMin)) {
+        setMsg('aMsg', 'Please enter valid numeric conditions.', true);
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/admin/result-analysis?' + params.toString(), { credentials: 'same-origin' });
+        if (!res.ok) throw new Error('Failed to compute analysis');
+        const data = await res.json();
+        const a = data.analysis;
+
+        document.getElementById('lblLow').innerText = `<= ${lowMax}`;
+        document.getElementById('lblMid').innerText = `B/N ${midMin} and < ${highMin}`;
+        document.getElementById('lblHigh').innerText = `>= ${highMin}`;
+        document.getElementById('lblConditionSummary').innerText =
+          `Max ${maxScore} | ${scoreSource.toUpperCase()} (${data.count} rows)`;
+        document.getElementById('analysisConditionBadge').innerText =
+          `Max ${maxScore} | ${scoreSource.toUpperCase()}`;
+
+        const cell3 = (b) => `<td>${escapeHtml(b.M)}</td><td>${escapeHtml(b.F)}</td><td><strong>${escapeHtml(b.T)}</strong></td>`;
+        document.getElementById('analysisTopBody').innerHTML = `
+          <tr>
+            <td><strong>Counts</strong></td>
+            ${cell3(a.total)}
+            ${cell3(a.low)}
+            ${cell3(a.mid)}
+            ${cell3(a.high)}
+          </tr>
+        `;
+        document.getElementById('analysisBottomBody').innerHTML = `
+          <tr>
+            <td><strong>Counts</strong></td>
+            ${cell3(a.dropOut)}
+            ${cell3(a.incomplete)}
+            ${cell3(a.ungraded)}
+            <td colspan="3">${escapeHtml(data.count)} students</td>
+          </tr>
+        `;
+        document.getElementById('analysisTableWrap').style.display = 'block';
+        setMsg('aMsg', 'Conditional analysis updated.');
+      } catch (e) {
+        setMsg('aMsg', `Analysis failed: ${e.message}`, true);
+      }
     }
 
     function fmtScore(score) {
