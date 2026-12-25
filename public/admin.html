@@ -309,7 +309,6 @@
       </select>
       <input id="fSearch" placeholder="Search name or NO..." oninput="loadResults()" />
       <button type="button" class="primary" onclick="loadResults()">View / Refresh</button>
-      <button type="button" onclick="exportFilteredExcel()">Download Results (.xlsx)</button>
     </div>
     <div class="status-row" style="margin-top: 12px; margin-bottom: 10px;">
       <div style="display:flex; gap:14px; flex-wrap:wrap; font-weight:700;">
@@ -375,7 +374,6 @@
         <option value="final">Source: Final</option>
       </select>
       <button type="button" class="primary" onclick="runConditionalAnalysis()">Run Analysis</button>
-      <button type="button" onclick="exportAnalysisExcel()">Download Analysis (.xlsx)</button>
     </div>
 
     <p id="aMsg" class="msg" style="margin-top:0; margin-bottom:8px;"></p>
@@ -451,8 +449,8 @@
             <button type="button" class="sub-item" data-view="questions" onclick="MenuDrawer.openView('questions')">Questions</button>
             <button type="button" class="sub-item" data-view="attendance" onclick="MenuDrawer.openView('attendance')">Attendance</button>
             <button type="button" class="sub-item" data-view="roster" onclick="MenuDrawer.openView('roster')">Roster</button>
-            <button type="button" class="sub-item" data-view="download-results" onclick="MenuDrawer.openView('download-results')">Download Results</button>
-            <button type="button" class="sub-item" data-view="analysis" onclick="MenuDrawer.openView('analysis')">Analysis</button>
+            <button type="button" class="sub-item" data-view="download-result" onclick="MenuDrawer.openView('download-result')">Download Result</button>
+            <button type="button" class="sub-item" data-view="download-analysis" onclick="MenuDrawer.openView('download-analysis')">Download Analysis</button>
           </div>
         </div>
       </nav>
@@ -577,7 +575,7 @@
       },
       openView(view) {
         MenuState.activeView = view;
-        if (['questions', 'attendance', 'roster', 'download-results', 'analysis'].includes(view)) {
+        if (['questions', 'attendance', 'roster', 'download-result', 'download-analysis'].includes(view)) {
           AcademicYearHub.setExpanded(true);
         }
         document.querySelectorAll('[data-view]').forEach(btn => {
@@ -598,8 +596,8 @@
           questions: () => QuestionsComponent.render(),
           attendance: () => AttendanceComponent.render(),
           roster: () => RosterComponent.render(),
-          'download-results': () => DownloadResultsComponent.render(),
-          analysis: () => AnalysisComponent.render()
+          'download-result': () => DownloadResultComponent.render(),
+          'download-analysis': () => DownloadAnalysisComponent.render()
         };
         container.innerHTML = (map[MenuState.activeView] || map.setting)();
         if (MenuState.activeView === 'questions') QuestionsComponent.loadBank();
@@ -992,7 +990,7 @@
       }
     };
 
-    const DownloadResultsComponent = {
+    const DownloadResultComponent = {
       render() {
         const params = getFilterParams();
         const grade = params.get('grade') || '-';
@@ -1000,7 +998,7 @@
         const examType = params.get('exam_type') || 'all';
         const status = params.get('status') || 'all';
         return `
-          <h3>Download Results — ${escapeHtml(MenuState.academicYear)}</h3>
+          <h3>Download Result — ${escapeHtml(MenuState.academicYear)}</h3>
           <p style="color:var(--muted);">
             Current filter: <strong>Grade ${escapeHtml(grade)}</strong>,
             <strong>Section ${escapeHtml(section)}</strong>,
@@ -1015,7 +1013,7 @@
       }
     };
 
-    const AnalysisComponent = {
+    const DownloadAnalysisComponent = {
       render() {
         const maxScore = document.getElementById('cMaxScore')?.value || 100;
         const lowMax = document.getElementById('cLowMax')?.value || 49;
@@ -1024,7 +1022,7 @@
         const scoreSource = document.getElementById('cScoreSource')?.value || 'auto';
 
         return `
-          <h3>Analysis — ${escapeHtml(MenuState.academicYear)}</h3>
+          <h3>Download Analysis — ${escapeHtml(MenuState.academicYear)}</h3>
           <div class="grid-4" style="margin-bottom:12px;">
             <div class="field"><label for="mMaxScore">Max Score</label><input type="number" id="mMaxScore" value="${escapeAttr(maxScore)}" min="1" step="0.5" /></div>
             <div class="field"><label for="mLowMax">Low (&lt;=)</label><input type="number" id="mLowMax" value="${escapeAttr(lowMax)}" step="0.5" /></div>
@@ -1039,8 +1037,8 @@
               <option value="mid" ${scoreSource === 'mid' ? 'selected' : ''}>Source: Mid</option>
               <option value="final" ${scoreSource === 'final' ? 'selected' : ''}>Source: Final</option>
             </select>
-            <button type="button" class="primary" onclick="AnalysisComponent.run()">Run Analysis</button>
-            <button type="button" onclick="AnalysisComponent.exportExcel()">Download Analysis (.xlsx)</button>
+            <button type="button" class="primary" onclick="DownloadAnalysisComponent.exportExcel()">Download Analysis (.xlsx)</button>
+            <button type="button" onclick="DownloadAnalysisComponent.runPreview()">Preview Analysis</button>
           </div>
           <p id="mAnalysisMsg" class="msg"></p>
           <div id="mAnalysisWrap" style="overflow-x:auto;"></div>
@@ -1054,7 +1052,11 @@
         setVal('cHighMin', document.getElementById('mHighMin')?.value ?? 75);
         setVal('cScoreSource', document.getElementById('mScoreSource')?.value ?? 'auto');
       },
-      async run() {
+      exportExcel() {
+        this.syncMainInputs();
+        exportAnalysisExcel();
+      },
+      async runPreview() {
         this.syncMainInputs();
         await runConditionalAnalysis();
         const top = document.getElementById('analysisTopBody')?.innerHTML || '';
@@ -1096,11 +1098,7 @@
             <tbody>${bot}</tbody>
           </table>
         `;
-        setMsg('mAnalysisMsg', document.getElementById('aMsg')?.innerText || 'Analysis updated.');
-      },
-      exportExcel() {
-        this.syncMainInputs();
-        exportAnalysisExcel();
+        setMsg('mAnalysisMsg', document.getElementById('aMsg')?.innerText || 'Analysis preview updated.');
       }
     };
 
