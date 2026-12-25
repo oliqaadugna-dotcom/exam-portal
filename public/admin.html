@@ -137,8 +137,10 @@
     .q-bank-bar > * { flex: 1 1 160px; }
     .q-bank-bar button { flex: 0 0 auto; }
     .note-box { margin-top: 10px; font-size: 12px; color: var(--muted); font-weight: 600; }
+    .info-list { margin: 0; padding-left: 18px; line-height: 1.7; color: var(--text); }
 
-    /* Settings Drawer */
+    /* Menu Drawer */
+    .menu-btn { padding: 9px 15px; border-radius: 10px; font-weight: 700; }
     .drawer-backdrop {
       position: fixed;
       inset: 0;
@@ -146,66 +148,65 @@
       backdrop-filter: blur(3px);
       display: none;
       justify-content: flex-end;
-      z-index: 1000;
+      z-index: 1200;
     }
     .drawer-backdrop.open { display: flex; }
     .drawer-panel {
-      width: min(760px, 100vw);
+      width: min(860px, 100vw);
       height: 100vh;
-      overflow-y: auto;
       background: #ffffff;
       border-left: 1px solid var(--border);
-      padding: 24px;
-      box-shadow: -18px 0 40px rgba(15, 23, 42, 0.18);
+      display: grid;
+      grid-template-columns: 245px 1fr;
+      grid-template-rows: auto 1fr;
+      overflow: hidden;
+      box-shadow: -18px 0 40px rgba(15, 23, 42, 0.2);
     }
-    .drawer-head {
+    .drawer-header {
+      grid-column: 1 / -1;
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 12px;
-      padding-bottom: 14px;
+      padding: 16px 22px;
       border-bottom: 1px solid var(--border);
-      margin-bottom: 18px;
-      position: sticky;
-      top: -24px;
       background: #ffffff;
-      padding-top: 6px;
-      z-index: 2;
     }
-    .drawer-head h3 { margin: 0; font-size: 19px; color: var(--navy); }
-
-    /* About & Contact Modal */
-    .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(15, 23, 42, 0.48);
-      backdrop-filter: blur(3px);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 18px;
-      z-index: 1100;
-    }
-    .modal-backdrop.open { display: flex; }
-    .modal-card {
-      width: min(560px, 100%);
-      background: #ffffff;
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 22px;
-      box-shadow: 0 22px 50px rgba(15, 23, 42, 0.24);
-    }
-    .modal-head {
+    .drawer-header h3 { margin: 0; font-size: 19px; color: var(--navy); }
+    .drawer-header small { color: var(--muted); font-weight: 600; }
+    .menu-nav {
+      border-right: 1px solid var(--border);
+      padding: 12px;
+      overflow-y: auto;
       display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 14px;
+      flex-direction: column;
+      gap: 4px;
+      background: #f8fafc;
     }
-    .modal-head h3 { margin: 0; font-size: 19px; color: var(--navy); }
-    .info-list { margin: 0; padding-left: 18px; line-height: 1.7; color: var(--text); }
+    .menu-item, .sub-item {
+      width: 100%;
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .menu-item:hover, .sub-item:hover { background: #eef2ff; }
+    .menu-item.active, .sub-item.active { background: #eff6ff; color: var(--primary); border-color: #bfdbfe; }
+    .accordion-trigger { display: flex; justify-content: space-between; align-items: center; }
+    .chevron { transition: transform 0.2s ease; }
+    .accordion-panel { display: flex; flex-direction: column; gap: 4px; padding: 6px 0 6px 10px; }
+    .field.compact label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+    .field.compact input, .field.compact select { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; }
+    .drawer-content { padding: 22px; overflow-y: auto; }
+    .row-inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+    @media (max-width: 720px) {
+      .drawer-panel { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; }
+      .menu-nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--border); }
+      .menu-item, .sub-item { width: auto; }
+    }
   </style>
 </head>
 <body>
@@ -219,9 +220,9 @@
     </div>
     <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
       <span class="badge" id="activeExamSummaryBadge">TEST: Inactive</span>
-      <button type="button" onclick="openInfoModal('about')">About</button>
-      <button type="button" onclick="openInfoModal('contact')">Contact</button>
-      <button type="button" class="primary" onclick="openSettingsDrawer()">Settings &amp; Questions</button>
+      <button type="button" class="primary menu-btn" id="menuToggleBtn" aria-label="Open menu" aria-expanded="false" onclick="MenuDrawer.toggle()">
+        &#9776; Menu
+      </button>
     </div>
   </div>
 
@@ -374,98 +375,48 @@
     </div>
   </div>
 
-  <!-- Settings & Questions Drawer -->
-  <div class="drawer-backdrop" id="settingsDrawer" onclick="onDrawerBackdropClick(event)">
-    <div class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
-      <div class="drawer-head">
-        <h3 id="drawerTitle">Exam Settings &amp; Questions</h3>
-        <button type="button" onclick="closeSettingsDrawer()">Close</button>
-      </div>
-
-      <div class="card-header">
-        <div class="exam-tabs" role="tablist">
-          <button type="button" class="exam-tab active" data-type="test" onclick="selectExamType('test')">Test</button>
-          <button type="button" class="exam-tab" data-type="mid" onclick="selectExamType('mid')">Mid Exam</button>
-          <button type="button" class="exam-tab" data-type="final" onclick="selectExamType('final')">Final Exam</button>
+  <!-- Menu (Drawer) -->
+  <div class="drawer-backdrop" id="menuDrawerBackdrop" onclick="MenuDrawer.onBackdropClick(event)">
+    <aside class="drawer-panel" role="dialog" aria-modal="true" aria-label="Admin Menu">
+      <div class="drawer-header">
+        <div>
+          <h3>Menu</h3>
+          <small id="menuAcademicYearLabel">Academic Year: 2026/27</small>
         </div>
-        <span class="badge" id="activeExamBadge">TEST</span>
+        <button type="button" onclick="MenuDrawer.close()">Close</button>
       </div>
 
-      <input type="hidden" id="examType" value="test" />
-      <div class="status-row">
-        <label class="switch-label">
-          <input type="checkbox" id="active" />
-          <span>Enable this exam for students (Active)</span>
-        </label>
-      </div>
+      <nav class="menu-nav" aria-label="Main Menu">
+        <button type="button" class="menu-item active" data-view="setting" onclick="MenuDrawer.openView('setting')">1. Setting</button>
+        <button type="button" class="menu-item" data-view="about" onclick="MenuDrawer.openView('about')">2. About</button>
+        <button type="button" class="menu-item" data-view="contact" onclick="MenuDrawer.openView('contact')">3. Contact</button>
+        <button type="button" class="menu-item" data-view="news" onclick="MenuDrawer.openView('news')">4. News</button>
+        <button type="button" class="menu-item" data-view="calendar" onclick="MenuDrawer.openView('calendar')">5. Calendar</button>
+        <button type="button" class="menu-item" data-view="library" onclick="MenuDrawer.openView('library')">6. Digital Library</button>
 
-      <div class="grid-4">
-        <div class="field"><label for="qCount">Number of Questions</label><input type="number" id="qCount" value="10" min="1" /></div>
-        <div class="field"><label for="points">Points per Question</label><input type="number" id="points" value="1" step="0.5" min="0.5" /></div>
-        <div class="field"><label for="duration">Duration (Minutes)</label><input type="number" id="duration" value="12" min="1" /></div>
-        <div class="field"><label for="examPin">Exam PIN (Auth Gate)</label><input type="text" id="examPin" value="1234" maxlength="32" placeholder="e.g. LAB11-7" /></div>
-      </div>
+        <div class="menu-accordion">
+          <button type="button" class="menu-item accordion-trigger" id="academicYearTrigger" aria-expanded="false" onclick="AcademicYearHub.toggleAccordion()">
+            <span>8. Academic Year</span>
+            <span class="chevron" id="academicYearChevron">&#9662;</span>
+          </button>
+          <div class="accordion-panel" id="academicYearPanel" hidden>
+            <div class="field compact">
+              <label for="menuAcademicYearSelect">Academic Year</label>
+              <select id="menuAcademicYearSelect" onchange="AcademicYearHub.setYear(this.value)">
+                <option value="2026/27">2026/27</option>
+                <option value="2025/26">2025/26</option>
+                <option value="2027/28">2027/28</option>
+              </select>
+            </div>
+            <button type="button" class="sub-item" data-view="questions" onclick="MenuDrawer.openView('questions')">Questions</button>
+            <button type="button" class="sub-item" data-view="attendance" onclick="MenuDrawer.openView('attendance')">Attendance</button>
+            <button type="button" class="sub-item" data-view="roster" onclick="MenuDrawer.openView('roster')">Roster</button>
+          </div>
+        </div>
+      </nav>
 
-      <button type="button" class="primary" onclick="saveSettings()">Save Exam Settings</button>
-      <p id="sMsg" class="msg"></p>
-
-      <hr class="divider" />
-      <h4>Upload Questions Excel (.xlsx) — Replaces Previous Questions for Selected Exam &amp; Grade</h4>
-      <div class="field" style="max-width:240px; margin-bottom:12px;">
-        <label for="qGrade">Target Grade for Questions</label>
-        <select id="qGrade">
-          <option value="">-- Select Grade --</option>
-          <option value="9">Grade 9</option>
-          <option value="10">Grade 10</option>
-          <option value="11">Grade 11</option>
-          <option value="12">Grade 12</option>
-        </select>
-      </div>
-      <div class="upload-box">
-        <input type="file" id="excelFile" accept=".xlsx,.xls" />
-        <button type="button" onclick="uploadQuestions()">Upload &amp; Replace Questions</button>
-      </div>
-      <p id="uMsg" class="msg"></p>
-
-      <div class="q-bank-bar">
-        <select id="qBankGrade" onchange="loadQuestionBank()">
-          <option value="all">All Grades</option>
-          <option value="9">Grade 9</option>
-          <option value="10">Grade 10</option>
-          <option value="11">Grade 11</option>
-          <option value="12">Grade 12</option>
-        </select>
-        <input id="qBankSearch" placeholder="Search uploaded questions..." oninput="loadQuestionBank()" />
-        <button type="button" onclick="loadQuestionBank()">View Question Bank</button>
-      </div>
-      <div style="overflow-x:auto;">
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Grade</th>
-              <th>Question</th>
-              <th>Answer</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody id="qBankBody">
-            <tr><td colspan="5">Click "View Question Bank" or upload questions.</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-
-  <!-- About & Contact Modal -->
-  <div class="modal-backdrop" id="infoModal" onclick="onInfoBackdropClick(event)">
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="infoModalTitle">
-      <div class="modal-head">
-        <h3 id="infoModalTitle">About</h3>
-        <button type="button" onclick="closeInfoModal()">Close</button>
-      </div>
-      <div id="infoModalBody"></div>
-    </div>
+      <div class="drawer-content" id="menuViewContainer"></div>
+    </aside>
   </div>
 
   <script>
@@ -474,70 +425,21 @@
     let adminEventSource = null;
     let resultsRefreshTimer = null;
 
-    function openSettingsDrawer() {
-      document.getElementById('settingsDrawer').classList.add('open');
-      loadQuestionBank();
-    }
-
-    function closeSettingsDrawer() {
-      document.getElementById('settingsDrawer').classList.remove('open');
-    }
-
-    function onDrawerBackdropClick(event) {
-      if (event.target.id === 'settingsDrawer') {
-        closeSettingsDrawer();
-      }
-    }
-
-    function openInfoModal(tab) {
-      const titleEl = document.getElementById('infoModalTitle');
-      const bodyEl = document.getElementById('infoModalBody');
-
-      if (tab === 'contact') {
-        titleEl.innerText = 'Contact';
-        bodyEl.innerHTML = `
-          <p style="margin-top:0; color:var(--muted);">
-            For exam support, marklist updates, or lab/server issues:
-          </p>
-          <ul class="info-list">
-            <li><strong>School:</strong> Keraniyo Medhanialem General Secondary School</li>
-            <li><strong>Location:</strong> Addis Ababa, Ethiopia</li>
-            <li><strong>Lab / Admin Desk:</strong> Computer Lab Coordinator (use Admin PIN &amp; credentials)</li>
-            <li><strong>Live Monitoring:</strong> Admin Dashboard SSE &amp; Unlock/Reset controls</li>
-          </ul>
-        `;
-      } else {
-        titleEl.innerText = 'About';
-        bodyEl.innerHTML = `
-          <p style="margin-top:0; color:var(--muted);">
-            Web-based student examination and conditional result analysis portal.
-          </p>
-          <ul class="info-list">
-            <li><strong>Exam Types:</strong> Test, Mid Exam, and Final Exam with PIN gate</li>
-            <li><strong>Progress Safety:</strong> Autosave, lock/unlock controls, and remaining-time preservation</li>
-            <li><strong>Question Bank:</strong> Grade-targeted Excel (<code>.xlsx</code>) import and management</li>
-            <li><strong>Analytics:</strong> Gender-split conditional analysis (M / F / T) and Excel export</li>
-          </ul>
-        `;
-      }
-
-      document.getElementById('infoModal').classList.add('open');
-    }
-
-    function closeInfoModal() {
-      document.getElementById('infoModal').classList.remove('open');
-    }
-
-    function onInfoBackdropClick(event) {
-      if (event.target.id === 'infoModal') closeInfoModal();
-    }
-
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        closeSettingsDrawer();
-        closeInfoModal();
-      }
-    });
+    const MenuState = {
+      activeView: 'setting',
+      academicYear: '2026/27',
+      examType: 'test',
+      news: [
+        { id: 1, date: '2026-12-25', title: 'Exam Lab Notice', body: 'Verify Exam PIN and student passwords before starting.' }
+      ],
+      calendar: [
+        { id: 1, date: '2026-12-28', title: 'Grade 9-12 Test Window', category: 'Exam' }
+      ],
+      library: [
+        { id: 1, grade: '11', title: 'Physics Lab Guide', type: 'PDF' }
+      ],
+      attendance: {}
+    };
 
     function setMsg(id, text, isError = false) {
       const el = document.getElementById(id);
@@ -567,47 +469,423 @@
     }
 
     function updateTopSummaryBadge() {
-      const t = document.getElementById('examType').value.toUpperCase();
-      const d = allSettings[t.toLowerCase()];
+      const t = MenuState.examType.toUpperCase();
+      const d = allSettings[MenuState.examType];
       const isActive = d && Number(d.is_exam_active) === 1;
       const el = document.getElementById('activeExamSummaryBadge');
-      if (el) {
-        el.innerText = `${t}: ${isActive ? 'Active' : 'Inactive'}`;
-      }
+      if (el) el.innerText = `${t}: ${isActive ? 'Active' : 'Inactive'}`;
     }
 
-    function syncQuestionGradeOptions(grades) {
-      const qGradeSel = document.getElementById('qGrade');
-      const qBankSel = document.getElementById('qBankGrade');
-      const currentVal = qGradeSel.value;
-      const currentBankVal = qBankSel.value;
-      const defaults = ['9', '10', '11', '12'];
-      const merged = [...new Set([...grades.map(String), ...defaults])].sort((a, b) => Number(a) - Number(b));
-
-      qGradeSel.innerHTML =
-        '<option value="">-- Select Grade --</option>' +
-        merged.map(g => `<option value="${g}">Grade ${g}</option>`).join('');
-
-      if (currentVal && merged.includes(String(currentVal))) {
-        qGradeSel.value = currentVal;
-      } else if (grades.length) {
-        qGradeSel.value = String(grades[0]);
+    const MenuDrawer = {
+      toggle() {
+        const open = document.getElementById('menuDrawerBackdrop').classList.contains('open');
+        open ? this.close() : this.open();
+      },
+      open() {
+        document.getElementById('menuDrawerBackdrop').classList.add('open');
+        document.getElementById('menuToggleBtn')?.setAttribute('aria-expanded', 'true');
+        this.render();
+      },
+      close() {
+        document.getElementById('menuDrawerBackdrop').classList.remove('open');
+        document.getElementById('menuToggleBtn')?.setAttribute('aria-expanded', 'false');
+      },
+      onBackdropClick(event) {
+        if (event.target.id === 'menuDrawerBackdrop') this.close();
+      },
+      openView(view) {
+        MenuState.activeView = view;
+        if (['questions', 'attendance', 'roster'].includes(view)) {
+          AcademicYearHub.setExpanded(true);
+        }
+        document.querySelectorAll('[data-view]').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.view === view);
+        });
+        this.render();
+      },
+      render() {
+        const container = document.getElementById('menuViewContainer');
+        const map = {
+          setting: () => SettingsComponent.render(),
+          about: () => InfoComponent.renderAbout(),
+          contact: () => InfoComponent.renderContact(),
+          news: () => NewsComponent.render(),
+          calendar: () => CalendarComponent.render(),
+          library: () => LibraryComponent.render(),
+          questions: () => QuestionsComponent.render(),
+          attendance: () => AttendanceComponent.render(),
+          roster: () => RosterComponent.render()
+        };
+        container.innerHTML = (map[MenuState.activeView] || map.setting)();
+        if (MenuState.activeView === 'questions') QuestionsComponent.loadBank();
+        if (MenuState.activeView === 'roster') RosterComponent.load();
       }
+    };
 
-      qBankSel.innerHTML =
-        '<option value="all">All Grades</option>' +
-        merged.map(g => `<option value="${g}">Grade ${g}</option>`).join('');
-      if (currentBankVal && (currentBankVal === 'all' || merged.includes(String(currentBankVal)))) {
-        qBankSel.value = currentBankVal;
+    const AcademicYearHub = {
+      toggleAccordion() {
+        const panel = document.getElementById('academicYearPanel');
+        this.setExpanded(panel.hidden);
+      },
+      setExpanded(expanded) {
+        document.getElementById('academicYearPanel').hidden = !expanded;
+        document.getElementById('academicYearTrigger')?.setAttribute('aria-expanded', String(expanded));
+        const chev = document.getElementById('academicYearChevron');
+        if (chev) chev.style.transform = expanded ? 'rotate(180deg)' : '';
+      },
+      setYear(year) {
+        MenuState.academicYear = year;
+        const lbl = document.getElementById('menuAcademicYearLabel');
+        if (lbl) lbl.innerText = `Academic Year: ${year}`;
+        MenuDrawer.render();
       }
-    }
+    };
+
+    const SettingsComponent = {
+      render() {
+        const t = MenuState.examType;
+        const d = allSettings[t] || {
+          is_exam_active: 0,
+          question_count: 10,
+          points_per_question: 1,
+          duration_minutes: 12,
+          exam_pin: '1234'
+        };
+        return `
+          <div class="card-header">
+            <h3>Setting</h3>
+            <span class="badge">${escapeHtml(t.toUpperCase())}</span>
+          </div>
+          <div class="exam-tabs" style="margin-bottom:14px;">
+            <button type="button" class="exam-tab ${t === 'test' ? 'active' : ''}" onclick="SettingsComponent.selectTab('test')">Test</button>
+            <button type="button" class="exam-tab ${t === 'mid' ? 'active' : ''}" onclick="SettingsComponent.selectTab('mid')">Mid Exam</button>
+            <button type="button" class="exam-tab ${t === 'final' ? 'active' : ''}" onclick="SettingsComponent.selectTab('final')">Final Exam</button>
+          </div>
+          <div class="status-row">
+            <label class="switch-label">
+              <input type="checkbox" id="drawerActive" ${Number(d.is_exam_active) === 1 ? 'checked' : ''} />
+              <span>Enable this exam for students (Active)</span>
+            </label>
+          </div>
+          <div class="grid-4">
+            <div class="field"><label for="drawerQCount">Number of Questions</label><input type="number" id="drawerQCount" min="1" value="${escapeAttr(d.question_count)}" /></div>
+            <div class="field"><label for="drawerPoints">Points per Question</label><input type="number" id="drawerPoints" step="0.5" min="0.5" value="${escapeAttr(d.points_per_question)}" /></div>
+            <div class="field"><label for="drawerDuration">Duration (Minutes)</label><input type="number" id="drawerDuration" min="1" value="${escapeAttr(d.duration_minutes)}" /></div>
+            <div class="field"><label for="drawerPin">Exam PIN (Auth Gate)</label><input type="text" id="drawerPin" maxlength="32" value="${escapeAttr(d.exam_pin || '1234')}" /></div>
+          </div>
+          <button type="button" class="primary" onclick="SettingsComponent.save()">Save Exam Settings</button>
+          <p id="drawerSetMsg" class="msg"></p>
+        `;
+      },
+      selectTab(type) {
+        MenuState.examType = type;
+        MenuDrawer.render();
+      },
+      async save() {
+        const exam_type = MenuState.examType;
+        const body = {
+          exam_type,
+          is_exam_active: document.getElementById('drawerActive').checked ? 1 : 0,
+          question_count: Number(document.getElementById('drawerQCount').value) || 1,
+          points_per_question: Number(document.getElementById('drawerPoints').value) || 1,
+          duration_minutes: Number(document.getElementById('drawerDuration').value) || 1,
+          exam_pin: document.getElementById('drawerPin').value.trim() || '1234'
+        };
+        try {
+          const res = await fetch('/api/admin/settings', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+          });
+          if (!res.ok) throw new Error('Server error');
+          allSettings[exam_type] = { ...body };
+          updateTopSummaryBadge();
+          setMsg('drawerSetMsg', `${exam_type.toUpperCase()} settings and PIN saved.`);
+        } catch (e) {
+          setMsg('drawerSetMsg', `Failed to save settings: ${e.message}`, true);
+        }
+      }
+    };
+
+    const InfoComponent = {
+      renderAbout() {
+        return `
+          <h3>About</h3>
+          <p style="color:var(--muted);">Web-based student examination and conditional result analysis portal.</p>
+          <ul class="info-list">
+            <li><strong>School:</strong> Keraniyo Medhanialem General Secondary School</li>
+            <li><strong>Exam Types:</strong> Test, Mid Exam, and Final Exam with PIN gate</li>
+            <li><strong>Safety:</strong> Autosave, lock/unlock controls, and remaining-time preservation</li>
+            <li><strong>Analytics:</strong> Gender-split conditional analysis (M / F / T) and Excel export</li>
+          </ul>
+        `;
+      },
+      renderContact() {
+        return `
+          <h3>Contact</h3>
+          <p style="color:var(--muted);">For exam support, marklist updates, or lab/server issues:</p>
+          <ul class="info-list">
+            <li><strong>School:</strong> Keraniyo Medhanialem General Secondary School</li>
+            <li><strong>Location:</strong> Addis Ababa, Ethiopia</li>
+            <li><strong>Lab Desk:</strong> Computer Lab Coordinator</li>
+            <li><strong>Live Monitoring:</strong> Admin Dashboard SSE &amp; Unlock/Reset controls</li>
+          </ul>
+        `;
+      }
+    };
+
+    const NewsComponent = {
+      render() {
+        return `
+          <h3>News</h3>
+          <div class="row-inline">
+            <input id="newsTitleInput" placeholder="Announcement title" style="flex:1; padding:9px 12px; border:1px solid #cbd5e1; border-radius:9px;" />
+            <button type="button" class="primary" onclick="NewsComponent.add()">Post</button>
+          </div>
+          <table>
+            <thead><tr><th>Date</th><th>Title</th><th>Details</th></tr></thead>
+            <tbody>
+              ${MenuState.news.map(n => `<tr><td>${escapeHtml(n.date)}</td><td>${escapeHtml(n.title)}</td><td>${escapeHtml(n.body)}</td></tr>`).join('')}
+            </tbody>
+          </table>
+        `;
+      },
+      add() {
+        const title = document.getElementById('newsTitleInput').value.trim();
+        if (!title) return;
+        MenuState.news.unshift({ id: Date.now(), date: new Date().toISOString().slice(0, 10), title, body: 'Published via Admin Menu.' });
+        MenuDrawer.render();
+      }
+    };
+
+    const CalendarComponent = {
+      render() {
+        return `
+          <h3>Calendar (${escapeHtml(MenuState.academicYear)})</h3>
+          <div class="row-inline">
+            <input id="calDateInput" type="date" style="padding:9px 12px; border:1px solid #cbd5e1; border-radius:9px;" />
+            <input id="calTitleInput" placeholder="Event / Exam schedule" style="flex:1; padding:9px 12px; border:1px solid #cbd5e1; border-radius:9px;" />
+            <button type="button" class="primary" onclick="CalendarComponent.add()">Add</button>
+          </div>
+          <table>
+            <thead><tr><th>Date</th><th>Event</th><th>Category</th></tr></thead>
+            <tbody>
+              ${MenuState.calendar.map(c => `<tr><td>${escapeHtml(c.date)}</td><td>${escapeHtml(c.title)}</td><td>${escapeHtml(c.category)}</td></tr>`).join('')}
+            </tbody>
+          </table>
+        `;
+      },
+      add() {
+        const date = document.getElementById('calDateInput').value;
+        const title = document.getElementById('calTitleInput').value.trim();
+        if (!date || !title) return;
+        MenuState.calendar.push({ id: Date.now(), date, title, category: 'Academic' });
+        MenuDrawer.render();
+      }
+    };
+
+    const LibraryComponent = {
+      render() {
+        return `
+          <h3>Digital Library (${escapeHtml(MenuState.academicYear)})</h3>
+          <div class="row-inline">
+            <input id="libGradeInput" placeholder="Grade (e.g. 11)" style="width:120px; padding:9px 12px; border:1px solid #cbd5e1; border-radius:9px;" />
+            <input id="libTitleInput" placeholder="Handout / PDF title" style="flex:1; padding:9px 12px; border:1px solid #cbd5e1; border-radius:9px;" />
+            <button type="button" class="primary" onclick="LibraryComponent.add()">Add</button>
+          </div>
+          <table>
+            <thead><tr><th>Grade</th><th>Title</th><th>Type</th></tr></thead>
+            <tbody>
+              ${MenuState.library.map(l => `<tr><td>${escapeHtml(l.grade)}</td><td>${escapeHtml(l.title)}</td><td>${escapeHtml(l.type)}</td></tr>`).join('')}
+            </tbody>
+          </table>
+        `;
+      },
+      add() {
+        const grade = document.getElementById('libGradeInput').value.trim() || 'All';
+        const title = document.getElementById('libTitleInput').value.trim();
+        if (!title) return;
+        MenuState.library.push({ id: Date.now(), grade, title, type: 'PDF' });
+        MenuDrawer.render();
+      }
+    };
+
+    const QuestionsComponent = {
+      render() {
+        const grades = [...new Set(allClasses.map(c => String(c.grade)))];
+        const opts = [...new Set([...grades, '9', '10', '11', '12'])].sort((a, b) => Number(a) - Number(b));
+        return `
+          <h3>Questions — ${escapeHtml(MenuState.academicYear)}</h3>
+          <div class="row-inline">
+            <select id="qMenuExamType" onchange="QuestionsComponent.loadBank()" style="padding:9px 12px; border:1px solid #cbd5e1; border-radius:9px;">
+              <option value="test">Test</option>
+              <option value="mid">Mid</option>
+              <option value="final">Final</option>
+            </select>
+            <select id="qMenuGrade" onchange="QuestionsComponent.loadBank()" style="padding:9px 12px; border:1px solid #cbd5e1; border-radius:9px;">
+              <option value="all">All Grades</option>
+              ${opts.map(g => `<option value="${g}">Grade ${g}</option>`).join('')}
+            </select>
+            <input id="qMenuSearch" placeholder="Search questions..." oninput="QuestionsComponent.loadBank()" style="flex:1; padding:9px 12px; border:1px solid #cbd5e1; border-radius:9px;" />
+          </div>
+          <div class="upload-box">
+            <input type="file" id="qMenuExcelFile" accept=".xlsx,.xls" />
+            <button type="button" class="primary" onclick="QuestionsComponent.upload()">Upload &amp; Replace (.xlsx)</button>
+          </div>
+          <p id="qMenuMsg" class="msg"></p>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>ID</th><th>Grade</th><th>Question</th><th>Answer</th><th>Action</th></tr></thead>
+              <tbody id="qMenuBankBody"><tr><td colspan="5">Loading...</td></tr></tbody>
+            </table>
+          </div>
+        `;
+      },
+      async upload() {
+        const file = document.getElementById('qMenuExcelFile').files[0];
+        const exam_type = document.getElementById('qMenuExamType').value;
+        const selGrade = document.getElementById('qMenuGrade').value;
+        const grade = selGrade === 'all' ? (document.getElementById('fGrade').value || '9') : selGrade;
+        if (!file) return setMsg('qMenuMsg', 'Please choose a questions file (.xlsx).', true);
+        const buf = new Uint8Array(await file.arrayBuffer());
+        const wb = XLSX.read(buf, { type: 'array' });
+        const questions = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+        try {
+          const res = await fetch('/api/admin/questions-bulk', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ exam_type, grade, questions })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Upload failed');
+          setMsg('qMenuMsg', `Replaced ${data.replaced ?? 0}; imported ${data.inserted} questions for Grade ${data.grade}.`);
+          await this.loadBank();
+        } catch (e) {
+          setMsg('qMenuMsg', `Upload failed: ${e.message}`, true);
+        }
+      },
+      async loadBank() {
+        const exam_type = document.getElementById('qMenuExamType')?.value || 'test';
+        const grade = document.getElementById('qMenuGrade')?.value || 'all';
+        const search = document.getElementById('qMenuSearch')?.value.trim() || '';
+        const tbody = document.getElementById('qMenuBankBody');
+        if (!tbody) return;
+        try {
+          const r = await fetch('/api/admin/questions?' + new URLSearchParams({ exam_type, grade, search }).toString(), { credentials: 'same-origin' });
+          const d = await r.json();
+          const rows = d.questions || [];
+          tbody.innerHTML = rows.length
+            ? rows.map(q => `<tr><td>${escapeHtml(q.id)}</td><td>${escapeHtml(q.grade)}</td><td>${escapeHtml(q.question_text)}</td><td><strong>${escapeHtml(q.correct_answer)}</strong></td><td><button type="button" class="unlock-reset-btn" onclick="QuestionsComponent.remove(${Number(q.id)})">Delete</button></td></tr>`).join('')
+            : '<tr><td colspan="5">No questions found.</td></tr>';
+        } catch (e) {
+          tbody.innerHTML = `<tr><td colspan="5" class="err">${escapeHtml(e.message)}</td></tr>`;
+        }
+      },
+      async remove(id) {
+        if (!confirm(`Delete question #${id}?`)) return;
+        await fetch(`/api/admin/questions/${id}`, { method: 'DELETE', credentials: 'same-origin' });
+        await this.loadBank();
+      }
+    };
+
+    const AttendanceComponent = {
+      render() {
+        const today = new Date().toISOString().slice(0, 10);
+        const grade = document.getElementById('fGrade')?.value || '9';
+        const section = document.getElementById('fSection')?.value || 'A';
+        const rows = [...document.querySelectorAll('#resultsBody tr')].map(tr => {
+          const tds = tr.querySelectorAll('td');
+          return tds.length >= 3 ? { no: tds[1].textContent.trim(), name: tds[2].textContent.trim() } : null;
+        }).filter(Boolean);
+        const key = `${MenuState.academicYear}|${grade}|${section}|${today}`;
+        const savedMap = MenuState.attendance[key] || {};
+
+        return `
+          <h3>Attendance — ${escapeHtml(MenuState.academicYear)}</h3>
+          <div class="row-inline">
+            <input id="attGrade" value="${escapeAttr(grade)}" style="width:95px; padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px;" />
+            <input id="attSection" value="${escapeAttr(section)}" style="width:95px; padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px;" />
+            <input id="attDate" type="date" value="${today}" style="padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px;" />
+            <button type="button" onclick="AttendanceComponent.markAll('Present')">All Present</button>
+          </div>
+          <table>
+            <thead><tr><th>NO</th><th>Student Name</th><th>Status</th></tr></thead>
+            <tbody>
+              ${rows.length ? rows.map(r => {
+                const cur = savedMap[r.no] || 'Present';
+                return `<tr><td>${escapeHtml(r.no)}</td><td>${escapeHtml(r.name)}</td><td><select class="att-status" data-no="${escapeAttr(r.no)}">${['Present', 'Absent', 'Late', 'Excused'].map(s => `<option value="${s}" ${cur === s ? 'selected' : ''}>${s}</option>`).join('')}</select></td></tr>`;
+              }).join('') : '<tr><td colspan="3">Load a class in Results first.</td></tr>'}
+            </tbody>
+          </table>
+          <div class="row-inline" style="margin-top:12px;">
+            <button type="button" class="primary" onclick="AttendanceComponent.save()">Save Attendance</button>
+            <span id="attMsg" class="msg"></span>
+          </div>
+        `;
+      },
+      markAll(status) {
+        document.querySelectorAll('.att-status').forEach(sel => { sel.value = status; });
+      },
+      save() {
+        const g = document.getElementById('attGrade').value.trim();
+        const s = document.getElementById('attSection').value.trim();
+        const d = document.getElementById('attDate').value;
+        const map = {};
+        document.querySelectorAll('.att-status').forEach(sel => { map[sel.dataset.no] = sel.value; });
+        MenuState.attendance[`${MenuState.academicYear}|${g}|${s}|${d}`] = map;
+        setMsg('attMsg', `Saved attendance for ${Object.keys(map).length} students.`);
+      }
+    };
+
+    const RosterComponent = {
+      render() {
+        return `
+          <h3>Roster — ${escapeHtml(MenuState.academicYear)}</h3>
+          <div class="row-inline">
+            <button type="button" class="primary" onclick="RosterComponent.load()">Refresh Roster</button>
+            <button type="button" onclick="exportFilteredExcel()">Export Excel (.xlsx)</button>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>NO</th><th>Name</th><th>Test</th><th>Mid</th><th>Final</th><th>Total</th><th>Attendance</th><th>Status</th></tr></thead>
+              <tbody id="rosterBody"><tr><td colspan="8">Loading...</td></tr></tbody>
+            </table>
+          </div>
+        `;
+      },
+      async load() {
+        const tbody = document.getElementById('rosterBody');
+        if (!tbody) return;
+        const res = await fetch('/api/admin/results?' + getFilterParams().toString(), { credentials: 'same-origin' });
+        if (!res.ok) return;
+        const { rows = [] } = await res.json();
+        const attStats = {};
+        Object.entries(MenuState.attendance).forEach(([k, map]) => {
+          if (!k.startsWith(MenuState.academicYear + '|')) return;
+          Object.entries(map).forEach(([no, st]) => {
+            attStats[no] = attStats[no] || { ok: 0, total: 0 };
+            attStats[no].total += 1;
+            if (st === 'Present' || st === 'Late') attStats[no].ok += 1;
+          });
+        });
+        tbody.innerHTML = rows.length ? rows.map(r => {
+          const st = attStats[r.student_no];
+          const attLabel = st ? `${Math.round((st.ok / st.total) * 100)}%` : '-';
+          return `<tr><td>${escapeHtml(r.student_no)}</td><td>${escapeHtml(r.student_name)}</td><td>${escapeHtml(fmtScore(r.test_score))}</td><td>${escapeHtml(fmtScore(r.mid_score))}</td><td>${escapeHtml(fmtScore(r.final_score))}</td><td><strong>${escapeHtml(r.total_score)}</strong></td><td>${escapeHtml(attLabel)}</td><td>${escapeHtml(r.status_summary)}</td></tr>`;
+        }).join('') : '<tr><td colspan="8">No records found.</td></tr>';
+      }
+    };
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') MenuDrawer.close();
+    });
 
     function populateClassDropdowns(preferredGrade = '', preferredSection = '') {
       const gSel = document.getElementById('fGrade');
       const sSel = document.getElementById('fSection');
       const grades = [...new Set(allClasses.map(c => String(c.grade)))];
-
-      syncQuestionGradeOptions(grades);
 
       if (!grades.length) {
         gSel.innerHTML = '<option value="">No grades available</option>';
@@ -661,65 +939,10 @@
         const r = await fetch('/api/admin/settings', { credentials: 'same-origin' });
         if (r.ok) allSettings = await r.json();
       } catch (_) {}
-      loadExamType();
+      updateTopSummaryBadge();
       await loadStudentSummary();
       await loadClasses();
       await loadResults();
-    }
-
-    function selectExamType(type) {
-      document.getElementById('examType').value = type;
-      document.querySelectorAll('.exam-tab').forEach(btn => btn.classList.toggle('active', btn.dataset.type === type));
-      setMsg('sMsg', '');
-      setMsg('uMsg', '');
-      loadExamType();
-      loadQuestionBank();
-    }
-
-    function loadExamType() {
-      const t = document.getElementById('examType').value;
-      const d = allSettings[t] || {
-        is_exam_active: 0,
-        question_count: 10,
-        points_per_question: 1,
-        duration_minutes: 12,
-        exam_pin: '1234'
-      };
-      document.getElementById('active').checked = Number(d.is_exam_active) === 1;
-      document.getElementById('qCount').value = d.question_count;
-      document.getElementById('points').value = d.points_per_question;
-      document.getElementById('duration').value = d.duration_minutes;
-      document.getElementById('examPin').value = d.exam_pin || '1234';
-      document.getElementById('activeExamBadge').innerText = t.toUpperCase();
-      updateTopSummaryBadge();
-    }
-
-    async function saveSettings() {
-      const exam_type = document.getElementById('examType').value;
-      const pinVal = document.getElementById('examPin').value.trim() || '1234';
-      const body = {
-        exam_type,
-        is_exam_active: document.getElementById('active').checked ? 1 : 0,
-        question_count: Number(document.getElementById('qCount').value) || 1,
-        points_per_question: Number(document.getElementById('points').value) || 1,
-        duration_minutes: Number(document.getElementById('duration').value) || 1,
-        exam_pin: pinVal
-      };
-      try {
-        const res = await fetch('/api/admin/settings', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        });
-        if (!res.ok) throw new Error('Server error');
-        allSettings[exam_type] = { ...body };
-        document.getElementById('examPin').value = pinVal;
-        updateTopSummaryBadge();
-        setMsg('sMsg', `${exam_type.toUpperCase()} settings and PIN saved.`);
-      } catch (e) {
-        setMsg('sMsg', `Failed to save settings: ${e.message}`, true);
-      }
     }
 
     function parseSheetName(sheetName) {
@@ -824,93 +1047,6 @@
           d.rows.map(x => `<tr><td>${escapeHtml(x.grade)}</td><td>${escapeHtml(x.section)}</td><td>${escapeHtml(x.cnt)}</td></tr>`).join('') +
           '</table>';
       } catch (_) {}
-    }
-
-    function uploadQuestions() {
-      const file = document.getElementById('excelFile').files[0];
-      const exam_type = document.getElementById('examType').value;
-      const grade = document.getElementById('qGrade').value.trim();
-
-      if (!grade) return setMsg('uMsg', 'Please select a Grade before uploading questions.', true);
-      if (!file) return setMsg('uMsg', 'Please choose a questions file (.xlsx).', true);
-
-      const ok = confirm(
-        `Replace existing ${exam_type.toUpperCase()} questions for Grade ${grade} with this file?`
-      );
-      if (!ok) return;
-
-      const reader = new FileReader();
-      reader.onload = async (e) => {
-        try {
-          const dataBuf = new Uint8Array(e.target.result);
-          const wb = XLSX.read(dataBuf, { type: 'array' });
-          const ws = wb.Sheets[wb.SheetNames[0]];
-          const rows = XLSX.utils.sheet_to_json(ws);
-
-          const res = await fetch('/api/admin/questions-bulk', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ exam_type, grade, questions: rows })
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error || 'Upload failed');
-
-          setMsg(
-            'uMsg',
-            `Replaced ${data.replaced ?? 0} old questions; ${data.inserted} new questions imported for Grade ${data.grade} (${String(data.exam_type || exam_type).toUpperCase()}).`
-          );
-          document.getElementById('qBankGrade').value = String(data.grade);
-          await loadQuestionBank();
-        } catch (err) {
-          setMsg('uMsg', `Upload failed: ${err.message}`, true);
-        }
-      };
-      reader.readAsArrayBuffer(file);
-    }
-
-    async function loadQuestionBank() {
-      const examType = document.getElementById('examType').value;
-      const grade = document.getElementById('qBankGrade').value;
-      const search = document.getElementById('qBankSearch').value.trim();
-      const params = new URLSearchParams({ exam_type: examType, grade, search });
-
-      const tbody = document.getElementById('qBankBody');
-      try {
-        const r = await fetch('/api/admin/questions?' + params.toString(), { credentials: 'same-origin' });
-        if (!r.ok) throw new Error('Failed to load questions');
-        const d = await r.json();
-        const rows = d.questions || [];
-        if (!rows.length) {
-          tbody.innerHTML = '<tr><td colspan="5">No questions found for this filter.</td></tr>';
-          return;
-        }
-        tbody.innerHTML = rows.map(q => `
-          <tr>
-            <td>${escapeHtml(q.id)}</td>
-            <td>${escapeHtml(q.grade)}</td>
-            <td>${escapeHtml(q.question_text)}</td>
-            <td><strong>${escapeHtml(q.correct_answer)}</strong></td>
-            <td><button type="button" class="unlock-reset-btn" onclick="deleteQuestion(${Number(q.id)})">Delete</button></td>
-          </tr>
-        `).join('');
-      } catch (e) {
-        tbody.innerHTML = `<tr><td colspan="5" class="err">${escapeHtml(e.message)}</td></tr>`;
-      }
-    }
-
-    async function deleteQuestion(id) {
-      if (!confirm(`Delete question #${id}?`)) return;
-      try {
-        const r = await fetch(`/api/admin/questions/${id}`, {
-          method: 'DELETE',
-          credentials: 'same-origin'
-        });
-        if (!r.ok) throw new Error('Delete failed');
-        await loadQuestionBank();
-      } catch (e) {
-        setMsg('uMsg', `Failed to delete question: ${e.message}`, true);
-      }
     }
 
     function getFilterParams() {
@@ -1083,9 +1219,7 @@
     }
 
     function scheduleResultsRefresh(noticeText = '') {
-      if (noticeText) {
-        setMsg('resMsg', noticeText);
-      }
+      if (noticeText) setMsg('resMsg', noticeText);
       clearTimeout(resultsRefreshTimer);
       resultsRefreshTimer = setTimeout(() => {
         loadResults();
@@ -1093,9 +1227,7 @@
     }
 
     function connectAdminLiveEvents() {
-      if (adminEventSource) {
-        adminEventSource.close();
-      }
+      if (adminEventSource) adminEventSource.close();
       adminEventSource = new EventSource('/api/admin/events');
 
       adminEventSource.onopen = () => {
@@ -1133,11 +1265,8 @@
     loadSettings();
     connectAdminLiveEvents();
 
-    // Backup poll in case a proxy drops SSE temporarily
     setInterval(() => {
-      if (!document.hidden) {
-        loadResults();
-      }
+      if (!document.hidden) loadResults();
     }, 15000);
   </script>
 </body>
