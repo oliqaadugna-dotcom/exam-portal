@@ -35,6 +35,7 @@
       background-size: auto, auto, 22px 22px, 100% 100%;
       background-attachment: fixed;
     }
+    body.no-scroll { overflow: hidden; }
     .topbar {
       display: flex;
       justify-content: space-between;
@@ -76,6 +77,19 @@
       margin-bottom: 20px;
       box-shadow: 0 14px 32px rgba(15, 23, 42, 0.08);
     }
+    .card.expanded {
+      position: fixed;
+      inset: 0;
+      z-index: 1500;
+      margin: 0;
+      border-radius: 0;
+      max-width: none;
+      width: 100vw;
+      height: 100vh;
+      overflow-y: auto;
+      background: #ffffff;
+      padding: 20px 24px 36px;
+    }
     .card-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
     .card-header h3 { margin: 0; font-size: 18px; color: var(--navy); }
     .badge { font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 999px; background: var(--soft); color: var(--primary); }
@@ -98,6 +112,16 @@
     button:hover { background: #f8fafc; }
     .primary { background: linear-gradient(135deg, var(--navy) 0%, var(--primary) 100%); color: #fff; border-color: var(--primary); }
     .primary:hover { background: linear-gradient(135deg, #172d4a 0%, var(--primary-hover) 100%); }
+    .expand-btn {
+      padding: 6px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      border-radius: 8px;
+      border-color: #93c5fd;
+      background: #eff6ff;
+      color: var(--navy);
+    }
+    .expand-btn:hover { background: #dbeafe; }
     .unlock-btn {
       padding: 6px 10px;
       font-size: 12px;
@@ -133,9 +157,6 @@
     code { font-family: Consolas, monospace; font-size: 13px; background: #f1f5f9; padding: 2px 6px; border-radius: 5px; }
     .locked { color: var(--danger); font-weight: 700; }
     .ok { color: var(--success); font-weight: 700; }
-    .q-bank-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
-    .q-bank-bar > * { flex: 1 1 160px; }
-    .q-bank-bar button { flex: 0 0 auto; }
     .note-box { margin-top: 10px; font-size: 12px; color: var(--muted); font-weight: 600; }
     .info-list { margin: 0; padding-left: 18px; line-height: 1.7; color: var(--text); }
 
@@ -243,10 +264,15 @@
     <div id="stSummary"></div>
   </div>
 
-  <div class="card">
+  <div class="card" id="resultsCard">
     <div class="card-header">
       <h3>2. Student Results (Test, Mid, Final Columns)</h3>
-      <span class="live-badge offline" id="liveStatusBadge">Live: Connecting...</span>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <span class="live-badge offline" id="liveStatusBadge">Live: Connecting...</span>
+        <button type="button" class="expand-btn" id="expandResultsBtn" onclick="toggleCardExpand('resultsCard', 'expandResultsBtn')">
+          &#x26F6; Expand
+        </button>
+      </div>
     </div>
     <div class="filters">
       <select id="fGrade" onchange="onGradeChange()"></select>
@@ -474,6 +500,17 @@
       const isActive = d && Number(d.is_exam_active) === 1;
       const el = document.getElementById('activeExamSummaryBadge');
       if (el) el.innerText = `${t}: ${isActive ? 'Active' : 'Inactive'}`;
+    }
+
+    function toggleCardExpand(cardId, btnId) {
+      const card = document.getElementById(cardId);
+      const btn = document.getElementById(btnId);
+      if (!card) return;
+      const isExpanded = card.classList.toggle('expanded');
+      document.body.classList.toggle('no-scroll', isExpanded);
+      if (btn) {
+        btn.innerHTML = isExpanded ? '&#x2715; Exit Fullscreen' : '&#x26F6; Expand';
+      }
     }
 
     const MenuDrawer = {
@@ -879,7 +916,16 @@
     };
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') MenuDrawer.close();
+      if (e.key === 'Escape') {
+        const expCard = document.querySelector('.card.expanded');
+        if (expCard) {
+          expCard.classList.remove('expanded');
+          document.body.classList.remove('no-scroll');
+          const btn = document.getElementById('expandResultsBtn');
+          if (btn) btn.innerHTML = '&#x26F6; Expand';
+        }
+        MenuDrawer.close();
+      }
     });
 
     function populateClassDropdowns(preferredGrade = '', preferredSection = '') {
