@@ -89,6 +89,24 @@
       overflow-y: auto;
       background: #ffffff;
       padding: 20px 24px 36px;
+      display: flex;
+      flex-direction: column;
+    }
+    .table-scroll {
+      max-height: 260px;
+      overflow: auto;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: #fff;
+    }
+    .card.expanded .table-scroll {
+      max-height: none;
+      flex: 1 1 auto;
+    }
+    .card.expanded thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
     }
     .card-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
     .card-header h3 { margin: 0; font-size: 18px; color: var(--navy); }
@@ -150,7 +168,7 @@
     .filters { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; align-items: center; }
     .filters > * { flex: 1 1 130px; }
     .filters button, .filters a { flex: 0 0 auto; text-decoration: none; }
-    table { border-collapse: collapse; width: 100%; margin-top: 10px; font-size: 14px; background: #fff; }
+    table { border-collapse: collapse; width: 100%; margin-top: 0; font-size: 14px; background: #fff; }
     th, td { border: 1px solid var(--border); padding: 9px 10px; text-align: left; }
     th { background: #f8fafc; font-weight: 700; text-align: center; }
     td:first-child, th:first-child { text-align: left; }
@@ -270,7 +288,7 @@
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <span class="live-badge offline" id="liveStatusBadge">Live: Connecting...</span>
         <button type="button" class="expand-btn" id="expandResultsBtn" onclick="toggleCardExpand('resultsCard', 'expandResultsBtn')">
-          &#x26F6; Expand
+          &#x2922; Expand
         </button>
       </div>
     </div>
@@ -301,7 +319,7 @@
       <span class="badge" id="resCount">Students: 0</span>
     </div>
     <p id="resMsg" class="msg" style="margin-top:0; margin-bottom:8px;"></p>
-    <div style="overflow-x:auto;">
+    <div class="table-scroll">
       <table>
         <thead>
           <tr>
@@ -509,7 +527,7 @@
       const isExpanded = card.classList.toggle('expanded');
       document.body.classList.toggle('no-scroll', isExpanded);
       if (btn) {
-        btn.innerHTML = isExpanded ? '&#x2715; Exit Fullscreen' : '&#x26F6; Expand';
+        btn.innerHTML = isExpanded ? '&#x2715; Minimize' : '&#x2922; Expand';
       }
     }
 
@@ -922,7 +940,7 @@
           expCard.classList.remove('expanded');
           document.body.classList.remove('no-scroll');
           const btn = document.getElementById('expandResultsBtn');
-          if (btn) btn.innerHTML = '&#x26F6; Expand';
+          if (btn) btn.innerHTML = '&#x2922; Expand';
         }
         MenuDrawer.close();
       }
