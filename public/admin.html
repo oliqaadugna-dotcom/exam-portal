@@ -235,8 +235,33 @@
     .menu-item:hover, .sub-item:hover { background: #eef2ff; }
     .menu-item.active, .sub-item.active { background: #eff6ff; color: var(--primary); border-color: #bfdbfe; }
     .accordion-trigger { display: flex; justify-content: space-between; align-items: center; }
-    .chevron { transition: transform 0.2s ease; }
-    .accordion-panel { display: flex; flex-direction: column; gap: 4px; padding: 6px 0 6px 10px; }
+    .menu-item.accordion-trigger.open {
+      background: #eff6ff;
+      color: var(--navy);
+      border-color: #bfdbfe;
+    }
+    .chevron { transition: transform 0.22s ease; }
+    .accordion-panel {
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      transform: translateY(-4px);
+      overflow: hidden;
+      padding: 0 0 0 10px;
+      transition: grid-template-rows 0.24s ease, opacity 0.2s ease, transform 0.24s ease, padding 0.24s ease;
+    }
+    .accordion-panel.open {
+      grid-template-rows: 1fr;
+      opacity: 1;
+      transform: translateY(0);
+      padding: 6px 0 6px 10px;
+    }
+    .accordion-panel-inner {
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
     .field.compact label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
     .field.compact input, .field.compact select { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; }
     .drawer-content { padding: 22px; overflow-y: auto; }
@@ -437,20 +462,22 @@
         <button type="button" class="menu-item" data-view="library" onclick="MenuDrawer.openView('library')">6. Digital Library</button>
 
         <div class="menu-accordion">
-          <button type="button" class="menu-item accordion-trigger" id="academicYearTrigger" aria-expanded="false" onclick="AcademicYearHub.toggleAccordion()">
+          <button type="button" class="menu-item accordion-trigger" id="academicYearTrigger" aria-expanded="false" aria-controls="academicYearPanel" onclick="AcademicYearHub.toggleAccordion()">
             <span>8. Academic Year</span>
             <span class="chevron" id="academicYearChevron">&#9662;</span>
           </button>
           <div class="accordion-panel" id="academicYearPanel" hidden>
-            <div class="field compact">
-              <label for="menuAcademicYearSelect">Academic Year (from Calendar)</label>
-              <select id="menuAcademicYearSelect" onchange="AcademicYearHub.setYear(this.value)"></select>
+            <div class="accordion-panel-inner">
+              <div class="field compact">
+                <label for="menuAcademicYearSelect">Academic Year (from Calendar)</label>
+                <select id="menuAcademicYearSelect" onchange="AcademicYearHub.setYear(this.value)"></select>
+              </div>
+              <button type="button" class="sub-item" data-view="questions" onclick="MenuDrawer.openView('questions')">Questions</button>
+              <button type="button" class="sub-item" data-view="attendance" onclick="MenuDrawer.openView('attendance')">Attendance</button>
+              <button type="button" class="sub-item" data-view="roster" onclick="MenuDrawer.openView('roster')">Roster</button>
+              <button type="button" class="sub-item" data-view="download-result" onclick="MenuDrawer.openView('download-result')">Download Result</button>
+              <button type="button" class="sub-item" data-view="download-analysis" onclick="MenuDrawer.openView('download-analysis')">Download Analysis</button>
             </div>
-            <button type="button" class="sub-item" data-view="questions" onclick="MenuDrawer.openView('questions')">Questions</button>
-            <button type="button" class="sub-item" data-view="attendance" onclick="MenuDrawer.openView('attendance')">Attendance</button>
-            <button type="button" class="sub-item" data-view="roster" onclick="MenuDrawer.openView('roster')">Roster</button>
-            <button type="button" class="sub-item" data-view="download-result" onclick="MenuDrawer.openView('download-result')">Download Result</button>
-            <button type="button" class="sub-item" data-view="download-analysis" onclick="MenuDrawer.openView('download-analysis')">Download Analysis</button>
           </div>
         </div>
       </nav>
@@ -608,12 +635,27 @@
     const AcademicYearHub = {
       toggleAccordion() {
         const panel = document.getElementById('academicYearPanel');
-        this.setExpanded(panel.hidden);
+        const isOpen = panel.classList.contains('open');
+        this.setExpanded(!isOpen);
       },
       setExpanded(expanded) {
-        document.getElementById('academicYearPanel').hidden = !expanded;
-        document.getElementById('academicYearTrigger')?.setAttribute('aria-expanded', String(expanded));
+        const panel = document.getElementById('academicYearPanel');
+        const trigger = document.getElementById('academicYearTrigger');
         const chev = document.getElementById('academicYearChevron');
+        if (!panel) return;
+
+        if (expanded) {
+          panel.hidden = false;
+          requestAnimationFrame(() => panel.classList.add('open'));
+        } else {
+          panel.classList.remove('open');
+          setTimeout(() => {
+            if (!panel.classList.contains('open')) panel.hidden = true;
+          }, 240);
+        }
+
+        trigger?.setAttribute('aria-expanded', String(expanded));
+        trigger?.classList.toggle('open', expanded);
         if (chev) chev.style.transform = expanded ? 'rotate(180deg)' : '';
       },
       syncOptions() {
