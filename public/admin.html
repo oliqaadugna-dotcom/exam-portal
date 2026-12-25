@@ -425,7 +425,7 @@
       <div class="drawer-header">
         <div>
           <h3>Menu</h3>
-          <small id="menuAcademicYearLabel">Academic Year: 2026/27</small>
+          <small id="menuAcademicYearLabel">Academic Year: -</small>
         </div>
         <button type="button" onclick="MenuDrawer.close()">Close</button>
       </div>
@@ -445,16 +445,14 @@
           </button>
           <div class="accordion-panel" id="academicYearPanel" hidden>
             <div class="field compact">
-              <label for="menuAcademicYearSelect">Academic Year</label>
-              <select id="menuAcademicYearSelect" onchange="AcademicYearHub.setYear(this.value)">
-                <option value="2026/27">2026/27</option>
-                <option value="2025/26">2025/26</option>
-                <option value="2027/28">2027/28</option>
-              </select>
+              <label for="menuAcademicYearSelect">Academic Year (from Calendar)</label>
+              <select id="menuAcademicYearSelect" onchange="AcademicYearHub.setYear(this.value)"></select>
             </div>
             <button type="button" class="sub-item" data-view="questions" onclick="MenuDrawer.openView('questions')">Questions</button>
             <button type="button" class="sub-item" data-view="attendance" onclick="MenuDrawer.openView('attendance')">Attendance</button>
             <button type="button" class="sub-item" data-view="roster" onclick="MenuDrawer.openView('roster')">Roster</button>
+            <button type="button" class="sub-item" data-view="download-results" onclick="MenuDrawer.openView('download-results')">Download Results</button>
+            <button type="button" class="sub-item" data-view="analysis" onclick="MenuDrawer.openView('analysis')">Analysis</button>
           </div>
         </div>
       </nav>
@@ -469,21 +467,49 @@
     let adminEventSource = null;
     let resultsRefreshTimer = null;
 
+    function dateToAcademicYear(dateStr) {
+      const d = dateStr ? new Date(`${dateStr}T00:00:00`) : new Date();
+      if (Number.isNaN(d.getTime())) return '2026/27';
+      const year = d.getFullYear();
+      const month = d.getMonth() + 1;
+      const startYear = month >= 9 ? year : year - 1;
+      const endShort = String((startYear + 1) % 100).padStart(2, '0');
+      return `${startYear}/${endShort}`;
+    }
+
+    const initialCalendar = [
+      { id: 1, date: '2026-12-28', title: 'Grade 9-12 Test Window', category: 'Exam', academicYear: dateToAcademicYear('2026-12-28') }
+    ];
+
     const MenuState = {
       activeView: 'setting',
-      academicYear: '2026/27',
+      academicYear: dateToAcademicYear('2026-12-28'),
       examType: 'test',
       news: [
         { id: 1, date: '2026-12-25', title: 'Exam Lab Notice', body: 'Verify Exam PIN and student passwords before starting.' }
       ],
-      calendar: [
-        { id: 1, date: '2026-12-28', title: 'Grade 9-12 Test Window', category: 'Exam' }
-      ],
+      calendar: initialCalendar,
       library: [
         { id: 1, grade: '11', title: 'Physics Lab Guide', type: 'PDF' }
       ],
       attendance: {}
     };
+
+    function getCalendarAcademicYears() {
+      const years = new Set();
+      (MenuState.calendar || []).forEach(item => {
+        const explicit = String(item.academicYear || '').trim();
+        if (explicit) {
+          years.add(explicit);
+        } else if (item.date) {
+          years.add(dateToAcademicYear(item.date));
+        }
+      });
+      if (!years.size) {
+        years.add(dateToAcademicYear());
+      }
+      return [...years].sort().reverse();
+    }
 
     function setMsg(id, text, isError = false) {
       const el = document.getElementById(id);
@@ -539,6 +565,7 @@
       open() {
         document.getElementById('menuDrawerBackdrop').classList.add('open');
         document.getElementById('menuToggleBtn')?.setAttribute('aria-expanded', 'true');
+        AcademicYearHub.syncOptions();
         this.render();
       },
       close() {
@@ -550,7 +577,7 @@
       },
       openView(view) {
         MenuState.activeView = view;
-        if (['questions', 'attendance', 'roster'].includes(view)) {
+        if (['questions', 'attendance', 'roster', 'download-results', 'analysis'].includes(view)) {
           AcademicYearHub.setExpanded(true);
         }
         document.querySelectorAll('[data-view]').forEach(btn => {
@@ -559,6 +586,7 @@
         this.render();
       },
       render() {
+        AcademicYearHub.syncOptions();
         const container = document.getElementById('menuViewContainer');
         const map = {
           setting: () => SettingsComponent.render(),
@@ -569,7 +597,9 @@
           library: () => LibraryComponent.render(),
           questions: () => QuestionsComponent.render(),
           attendance: () => AttendanceComponent.render(),
-          roster: () => RosterComponent.render()
+          roster: () => RosterComponent.render(),
+          'download-results': () => DownloadResultsComponent.render(),
+          analysis: () => AnalysisComponent.render()
         };
         container.innerHTML = (map[MenuState.activeView] || map.setting)();
         if (MenuState.activeView === 'questions') QuestionsComponent.loadBank();
@@ -588,10 +618,27 @@
         const chev = document.getElementById('academicYearChevron');
         if (chev) chev.style.transform = expanded ? 'rotate(180deg)' : '';
       },
+      syncOptions() {
+        const sel = document.getElementById('menuAcademicYearSelect');
+        const lbl = document.getElementById('menuAcademicYearLabel');
+        const years = getCalendarAcademicYears();
+
+        if (!years.includes(MenuState.academicYear)) {
+          MenuState.academicYear = years[0];
+        }
+
+        if (sel) {
+          sel.innerHTML = years
+            .map(y => `<option value="${escapeAttr(y)}" ${y === MenuState.academicYear ? 'selected' : ''}>${escapeHtml(y)}</option>`)
+            .join('');
+        }
+        if (lbl) {
+          lbl.innerText = `Academic Year: ${MenuState.academicYear}`;
+        }
+      },
       setYear(year) {
         MenuState.academicYear = year;
-        const lbl = document.getElementById('menuAcademicYearLabel');
-        if (lbl) lbl.innerText = `Academic Year: ${year}`;
+        this.syncOptions();
         MenuDrawer.render();
       }
     };
@@ -724,9 +771,12 @@
             <button type="button" class="primary" onclick="CalendarComponent.add()">Add</button>
           </div>
           <table>
-            <thead><tr><th>Date</th><th>Event</th><th>Category</th></tr></thead>
+            <thead><tr><th>Date</th><th>Academic Year</th><th>Event</th><th>Category</th></tr></thead>
             <tbody>
-              ${MenuState.calendar.map(c => `<tr><td>${escapeHtml(c.date)}</td><td>${escapeHtml(c.title)}</td><td>${escapeHtml(c.category)}</td></tr>`).join('')}
+              ${MenuState.calendar.map(c => {
+                const ay = c.academicYear || dateToAcademicYear(c.date);
+                return `<tr><td>${escapeHtml(c.date)}</td><td>${escapeHtml(ay)}</td><td>${escapeHtml(c.title)}</td><td>${escapeHtml(c.category)}</td></tr>`;
+              }).join('')}
             </tbody>
           </table>
         `;
@@ -735,7 +785,16 @@
         const date = document.getElementById('calDateInput').value;
         const title = document.getElementById('calTitleInput').value.trim();
         if (!date || !title) return;
-        MenuState.calendar.push({ id: Date.now(), date, title, category: 'Academic' });
+        const academicYear = dateToAcademicYear(date);
+        MenuState.calendar.push({
+          id: Date.now(),
+          date,
+          title,
+          category: 'Academic',
+          academicYear
+        });
+        MenuState.academicYear = academicYear;
+        AcademicYearHub.syncOptions();
         MenuDrawer.render();
       }
     };
@@ -933,6 +992,118 @@
       }
     };
 
+    const DownloadResultsComponent = {
+      render() {
+        const params = getFilterParams();
+        const grade = params.get('grade') || '-';
+        const section = params.get('section') || '-';
+        const examType = params.get('exam_type') || 'all';
+        const status = params.get('status') || 'all';
+        return `
+          <h3>Download Results — ${escapeHtml(MenuState.academicYear)}</h3>
+          <p style="color:var(--muted);">
+            Current filter: <strong>Grade ${escapeHtml(grade)}</strong>,
+            <strong>Section ${escapeHtml(section)}</strong>,
+            <strong>Exam: ${escapeHtml(examType)}</strong>,
+            <strong>Status: ${escapeHtml(status)}</strong>
+          </p>
+          <div class="row-inline">
+            <button type="button" class="primary" onclick="exportFilteredExcel()">Download Results (.xlsx)</button>
+            <button type="button" onclick="loadResults()">Refresh Results Table</button>
+          </div>
+        `;
+      }
+    };
+
+    const AnalysisComponent = {
+      render() {
+        const maxScore = document.getElementById('cMaxScore')?.value || 100;
+        const lowMax = document.getElementById('cLowMax')?.value || 49;
+        const midMin = document.getElementById('cMidMin')?.value || 50;
+        const highMin = document.getElementById('cHighMin')?.value || 75;
+        const scoreSource = document.getElementById('cScoreSource')?.value || 'auto';
+
+        return `
+          <h3>Analysis — ${escapeHtml(MenuState.academicYear)}</h3>
+          <div class="grid-4" style="margin-bottom:12px;">
+            <div class="field"><label for="mMaxScore">Max Score</label><input type="number" id="mMaxScore" value="${escapeAttr(maxScore)}" min="1" step="0.5" /></div>
+            <div class="field"><label for="mLowMax">Low (&lt;=)</label><input type="number" id="mLowMax" value="${escapeAttr(lowMax)}" step="0.5" /></div>
+            <div class="field"><label for="mMidMin">Mid (&gt;=)</label><input type="number" id="mMidMin" value="${escapeAttr(midMin)}" step="0.5" /></div>
+            <div class="field"><label for="mHighMin">High (&gt;=)</label><input type="number" id="mHighMin" value="${escapeAttr(highMin)}" step="0.5" /></div>
+          </div>
+          <div class="row-inline">
+            <select id="mScoreSource" style="padding:9px 12px; border:1px solid #cbd5e1; border-radius:9px;">
+              <option value="auto" ${scoreSource === 'auto' ? 'selected' : ''}>Source: Filter Exam / Avg</option>
+              <option value="total" ${scoreSource === 'total' ? 'selected' : ''}>Source: Total Column</option>
+              <option value="test" ${scoreSource === 'test' ? 'selected' : ''}>Source: Test</option>
+              <option value="mid" ${scoreSource === 'mid' ? 'selected' : ''}>Source: Mid</option>
+              <option value="final" ${scoreSource === 'final' ? 'selected' : ''}>Source: Final</option>
+            </select>
+            <button type="button" class="primary" onclick="AnalysisComponent.run()">Run Analysis</button>
+            <button type="button" onclick="AnalysisComponent.exportExcel()">Download Analysis (.xlsx)</button>
+          </div>
+          <p id="mAnalysisMsg" class="msg"></p>
+          <div id="mAnalysisWrap" style="overflow-x:auto;"></div>
+        `;
+      },
+      syncMainInputs() {
+        const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+        setVal('cMaxScore', document.getElementById('mMaxScore')?.value ?? 100);
+        setVal('cLowMax', document.getElementById('mLowMax')?.value ?? 49);
+        setVal('cMidMin', document.getElementById('mMidMin')?.value ?? 50);
+        setVal('cHighMin', document.getElementById('mHighMin')?.value ?? 75);
+        setVal('cScoreSource', document.getElementById('mScoreSource')?.value ?? 'auto');
+      },
+      async run() {
+        this.syncMainInputs();
+        await runConditionalAnalysis();
+        const top = document.getElementById('analysisTopBody')?.innerHTML || '';
+        const bot = document.getElementById('analysisBottomBody')?.innerHTML || '';
+        const lowLbl = document.getElementById('lblLow')?.innerText || '<= 49';
+        const midLbl = document.getElementById('lblMid')?.innerText || 'B/N 50 and < 75';
+        const highLbl = document.getElementById('lblHigh')?.innerText || '>= 75';
+        const sumLbl = document.getElementById('lblConditionSummary')?.innerText || '-';
+
+        document.getElementById('mAnalysisWrap').innerHTML = `
+          <table>
+            <thead>
+              <tr>
+                <th rowspan="2">Result Analysis</th>
+                <th colspan="3">Total</th>
+                <th colspan="3">${escapeHtml(lowLbl)}</th>
+                <th colspan="3">${escapeHtml(midLbl)}</th>
+                <th colspan="3">${escapeHtml(highLbl)}</th>
+              </tr>
+              <tr>
+                <th>M</th><th>F</th><th>T</th><th>M</th><th>F</th><th>T</th>
+                <th>M</th><th>F</th><th>T</th><th>M</th><th>F</th><th>T</th>
+              </tr>
+            </thead>
+            <tbody>${top}</tbody>
+            <thead>
+              <tr>
+                <th rowspan="2">Status</th>
+                <th colspan="3">Drop Out (DO)</th>
+                <th colspan="3">Incomplete (I)</th>
+                <th colspan="3">Ungraded</th>
+                <th colspan="3">Condition Applied</th>
+              </tr>
+              <tr>
+                <th>M</th><th>F</th><th>T</th><th>M</th><th>F</th><th>T</th><th>M</th><th>F</th><th>T</th>
+                <th colspan="3">${escapeHtml(sumLbl)}</th>
+              </tr>
+            </thead>
+            <tbody>${bot}</tbody>
+          </table>
+        `;
+        setMsg('mAnalysisMsg', document.getElementById('aMsg')?.innerText || 'Analysis updated.');
+      },
+      exportExcel() {
+        this.syncMainInputs();
+        exportAnalysisExcel();
+      }
+    };
+
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         const expCard = document.querySelector('.card.expanded');
@@ -1004,6 +1175,7 @@
         if (r.ok) allSettings = await r.json();
       } catch (_) {}
       updateTopSummaryBadge();
+      AcademicYearHub.syncOptions();
       await loadStudentSummary();
       await loadClasses();
       await loadResults();
